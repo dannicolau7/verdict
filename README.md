@@ -320,6 +320,10 @@ Open **http://localhost:5173**. The API docs are at **http://localhost:8000/docs
 
 Requires `ANTHROPIC_API_KEY` in the environment before starting the backend.
 
+The web interface has no sign-in. It is meant for your own machine: the command above
+listens on `127.0.0.1` only. Do not start it with `--host 0.0.0.0` or put it behind a public
+address, because anyone who can reach the port can start runs that spend your API credits.
+
 ### Features
 
 | Page | Status | Description |
