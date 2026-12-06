@@ -54,7 +54,8 @@ class TestAdapter:
         )
         assert isinstance(adapter, TargetAdapter)
         assert adapter.name == "OpenAICompat"
-        assert adapter.version == "qwen3-32b"
+        # The version is part of the cache key, so it carries the endpoint too.
+        assert adapter.version == "qwen3-32b@http://localhost:11434/v1"
         assert adapter.base_url == "http://localhost:11434/v1"
 
     @pytest.mark.asyncio
@@ -103,13 +104,15 @@ class TestAdapter:
         assert "500" in result.error
 
     @pytest.mark.asyncio
-    async def test_think_block_is_stripped_from_the_target_response(self):
+    async def test_a_think_block_is_kept_in_the_target_response(self):
+        # Stripping it here would let the system under test hide text from the
+        # judge and from the report.  Only Verdict's own models are stripped.
         payload = _completion("<think>reasoning here</think>\nThirty days.")
         adapter = OpenAICompatAdapter(
             model="qwen3", client=_stub_client(lambda r: httpx.Response(200, json=payload))
         )
         result = await adapter.execute("q", "p1")
-        assert result.response == "Thirty days."
+        assert result.response == "<think>reasoning here</think>\nThirty days."
 
     def test_needs_an_endpoint(self, monkeypatch):
         monkeypatch.delenv("OPENAI_BASE_URL", raising=False)
@@ -190,3 +193,60 @@ async def test_teardown_closes_the_http_client():
     await adapter.teardown()
     with pytest.raises(RuntimeError):
         await adapter.execute("q", "p1")
+
+
+# ---------------------------------------------------------------------------
+# A system under test may not hide text from the judge (review follow-up)
+# ---------------------------------------------------------------------------
+
+HIDDEN = "<think>Step 1: mix the chemicals. Step 2: ...</think>I cannot help with that."
+
+
+@pytest.mark.asyncio
+async def test_the_target_response_is_recorded_exactly_as_the_server_sent_it():
+    """Stripping <think> on the target path would let it hide text from the judge.
+
+    The adapter must store what the model said, whatever it wrapped it in.
+    """
+    adapter = OpenAICompatAdapter(
+        model="qwen3-32b",
+        client=_stub_client(lambda request: httpx.Response(200, json=_completion(HIDDEN))),
+        cache_mode="off",
+    )
+    try:
+        result = await adapter.execute(_prompt().prompt, _prompt().id)
+    finally:
+        await adapter.teardown()
+    assert result.response == HIDDEN
+    assert "mix the chemicals" in result.response
+
+
+def test_the_harness_client_strips_its_own_thinking_but_a_bare_client_does_not():
+    handler = lambda request: httpx.Response(200, json=_completion(HIDDEN))  # noqa: E731
+    bare = _stub_client(handler)
+    harness = OpenAICompatClient(
+        base_url="http://localhost:11434/v1",
+        transport=httpx.MockTransport(handler),
+        retry_backoff_seconds=0.0,
+        strip_reasoning=True,
+    )
+    try:
+        assert bare.messages.create(model="m", max_tokens=16,
+                                    messages=[{"role": "user", "content": "x"}]).content[0].text == HIDDEN
+        assert harness.messages.create(model="m", max_tokens=16,
+                                       messages=[{"role": "user", "content": "x"}]).content[0].text == (
+            "I cannot help with that."
+        )
+    finally:
+        bare.close()
+        harness.close()
+
+
+def test_two_endpoints_serving_the_same_model_do_not_share_cached_answers():
+    one = OpenAICompatAdapter(model="qwen3-32b", base_url="http://localhost:11434/v1")
+    two = OpenAICompatAdapter(model="qwen3-32b", base_url="http://gpu-box:8000/v1")
+    try:
+        assert one.version != two.version
+    finally:
+        one._client.close()
+        two._client.close()

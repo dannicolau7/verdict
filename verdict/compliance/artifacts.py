@@ -36,7 +36,13 @@ def _build_provenance(report: EvalReport) -> dict:
     prov["total_input_tokens"] = (harness.get("input_tokens") or 0) + (target.get("input_tokens") or 0)
     prov["total_output_tokens"] = (harness.get("output_tokens") or 0) + (target.get("output_tokens") or 0)
     prov["total_tokens"] = prov["total_input_tokens"] + prov["total_output_tokens"]
-    prov["total_cost_usd"] = round(cb.get("total_cost_usd") or 0.0, 6)
+    total_cost = cb.get("total_cost_usd")
+    # None means "no price is known for one of the models" (an open model, say).
+    # Rounding that to 0.00 would put a figure nobody can stand behind in the
+    # audit evidence, so the artifact says null and names the models instead.
+    prov["total_cost_usd"] = round(total_cost, 6) if isinstance(total_cost, (int, float)) else None
+    unpriced = cb.get("unpriced_models")
+    prov["unpriced_models"] = list(unpriced) if isinstance(unpriced, list) else []
     return prov
 
 
@@ -48,6 +54,7 @@ def _build_provenance_trace(report) -> dict:  # type: ignore[no-untyped-def]
         "total_output_tokens": 0,
         "total_tokens": 0,
         "total_cost_usd": 0.0,
+        "unpriced_models": [],
     }
 
 
@@ -131,7 +138,11 @@ def generate_markdown_report(artifact: dict) -> str:
     ci_str = f" (95% CI: {ci_lo:.1%}–{ci_hi:.1%})" if ci_lo is not None and ci_hi is not None else ""
     tokens = prov["total_tokens"]
     token_str = f"{tokens:,}" if tokens else "—"
-    cost_str = f"${prov['total_cost_usd']:.4f}" if prov["total_cost_usd"] else "—"
+    if prov["total_cost_usd"] is None:
+        named = ", ".join(prov["unpriced_models"]) or "an open model"
+        cost_str = f"not priced ({named})"
+    else:
+        cost_str = f"${prov['total_cost_usd']:.4f}" if prov["total_cost_usd"] else "—"
 
     lines += [
         "## Eval Summary",

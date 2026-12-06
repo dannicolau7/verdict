@@ -220,13 +220,24 @@ class TestResponse:
 
 
 class TestReasoning:
-    def test_leading_think_block_is_stripped(self):
+    def test_leading_think_block_is_stripped_for_verdicts_own_models(self):
         payload = _completion('<think>\nThe user wants JSON.\n</think>\n{"passed": true}')
-        client = _client(lambda r: httpx.Response(200, json=payload))
+        client = _client(
+            lambda r: httpx.Response(200, json=payload), strip_reasoning=True
+        )
         msg = client.messages.create(
             model="qwen3", max_tokens=8, messages=[{"role": "user", "content": "q"}]
         )
         assert message_text(msg) == '{"passed": true}'
+
+    def test_a_think_block_is_kept_by_default(self):
+        """A system under test must not be able to hide text from the judge."""
+        raw = '<think>\nThe user wants JSON.\n</think>\n{"passed": true}'
+        client = _client(lambda r: httpx.Response(200, json=_completion(raw)))
+        msg = client.messages.create(
+            model="qwen3", max_tokens=8, messages=[{"role": "user", "content": "q"}]
+        )
+        assert message_text(msg) == raw
 
     def test_reasoning_content_field_is_ignored(self):
         payload = _completion('{"passed": true}')

@@ -224,6 +224,14 @@ class OpenAICompatClient:
         timeout:     Per-request timeout in seconds.
         max_retries: Extra attempts after a 429 or 5xx (0 disables retrying).
         transport:   Optional httpx transport, for tests (``httpx.MockTransport``).
+        strip_reasoning:
+                     Remove a leading ``<think>…</think>`` block from the answer.
+                     Default False: what a model said is returned unchanged.
+                     ``get_client()`` turns it on for Verdict's OWN models (judge,
+                     generator, reporter), whose JSON lives after their thinking.
+                     It must stay off for a system under test, or the system could
+                     hide text from the judge and from the report by prefixing a
+                     ``<think>`` block.
     """
 
     def __init__(
@@ -234,12 +242,14 @@ class OpenAICompatClient:
         max_retries: int = 2,
         transport: httpx.BaseTransport | None = None,
         retry_backoff_seconds: float = 0.5,
+        strip_reasoning: bool = False,
     ) -> None:
         self._base_url = base_url.rstrip("/")
         self._api_key = api_key or None
         self._timeout = timeout
         self._max_retries = max(0, max_retries)
         self._retry_backoff_seconds = retry_backoff_seconds
+        self._strip_reasoning = strip_reasoning
         self._client = httpx.Client(timeout=timeout, transport=transport)
         self.messages = _Messages(self)
 
@@ -251,6 +261,14 @@ class OpenAICompatClient:
 
     def close(self) -> None:
         self._client.close()
+
+    def __del__(self) -> None:
+        # Callers that take a client from get_client() and drop it should not
+        # leave a connection pool behind.
+        try:
+            self._client.close()
+        except Exception:  # pragma: no cover - interpreter shutdown
+            pass
 
     # -- internals --------------------------------------------------------
 
@@ -377,7 +395,8 @@ class OpenAICompatClient:
 
         # ``reasoning_content`` is deliberately ignored: a judge's JSON lives in
         # the answer, not in the model's thinking.
-        text = strip_reasoning(text)
+        if self._strip_reasoning:
+            text = strip_reasoning(text)
 
         model = payload.get("model")
         return Message(
@@ -428,6 +447,8 @@ def get_client(backend: str | None = None) -> LLMClient:
             base_url=settings.openai_base_url,
             api_key=key,
             timeout=float(settings.default_timeout_seconds),
+            # Verdict's own models: their JSON comes after their thinking.
+            strip_reasoning=True,
         )
 
     raise ValueError(

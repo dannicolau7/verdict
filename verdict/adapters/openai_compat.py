@@ -88,7 +88,9 @@ class OpenAICompatAdapter(TargetAdapter):
 
     @property
     def version(self) -> str:
-        return self._model
+        # Part of the cache key, so the endpoint belongs in it: the same model id
+        # served by two endpoints is not the same system under test.
+        return f"{self._model}@{self._client.base_url}"
 
     @property
     def base_url(self) -> str:

@@ -425,8 +425,14 @@ MODEL_BACKEND=openai OPENAI_BASE_URL=http://localhost:11434/v1 \
 Notes:
 
 - **Reasoning models.** Qwen3, DeepSeek-R1 and GLM emit `<think>…</think>` or a
-  `reasoning_content` field. A leading `<think>` block is stripped and
-  `reasoning_content` is ignored, so the judge's JSON is read from the answer.
+  `reasoning_content` field. For Verdict's own models (judge, generator, reporter) a
+  leading `<think>` block is stripped and `reasoning_content` is ignored, so the
+  judge's JSON is read from the answer. A **system under test** is recorded exactly as
+  it replied, `<think>` block included: otherwise it could hide text from the judge
+  and from the report by putting it in one.
+- **A server that answers only in `reasoning_content`**, leaving `content` empty, cannot
+  be used as the judge: every judgment becomes an error judgment (`passed=false`). Use
+  such a model as the target instead, or turn its thinking mode off.
 - **Cost.** Open models are not in the pricing table — their price depends on where
   they run. Such a run reports `total_cost_usd: null` ("not priced"), with the
   model listed under `unpriced_models`, rather than a misleading `$0.00`.
