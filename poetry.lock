@@ -6229,4 +6229,4 @@ crewai = ["crewai", "langchain-anthropic"]
 [metadata]
 lock-version = "2.1"
 python-versions = ">=3.11,<3.14"
-content-hash = "5c93dc28a46baa6cec8927b52c1404a2fe1778758a57a1803b2c345a82210747"
+content-hash = "573649a9e7fccf406094f7dba9c732e8071c534ef52e424bcc3bf4741218741f"

@@ -8,6 +8,11 @@ absolute cost figures:
   - OpenAI:    https://openai.com/api/pricing
 
 All values are USD per 1 million tokens.
+
+Open models served over an OpenAI-compatible endpoint (vLLM, Ollama, a hosted
+provider) are deliberately absent: their price depends on where they run, so
+there is no honest table entry. `get_model_pricing` returns None for them and
+the cost of such a run is reported as unknown rather than as $0.00.
 """
 
 from __future__ import annotations
@@ -91,3 +96,12 @@ def get_model_pricing(model: str) -> dict[str, float] | None:
         if model.startswith(key):
             return PRICING_TABLE[key]
     return None
+
+
+def is_priced(model: str) -> bool:
+    """True when this model has a pricing entry, so its cost can be computed.
+
+    False for open models served locally or by a third party — their run cost is
+    reported as unknown, never as zero.
+    """
+    return get_model_pricing(model) is not None

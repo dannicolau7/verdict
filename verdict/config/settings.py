@@ -8,6 +8,17 @@ Override via .env file:
         DEFAULT_JUDGE_MODEL=claude-opus-5-5
         MAX_CONCURRENT_EXECUTIONS=10
 
+Open models (any OpenAI-compatible endpoint: vLLM, Ollama, a hosted provider):
+        MODEL_BACKEND=openai                      # 'anthropic' (default) or 'openai'
+        OPENAI_BASE_URL=http://localhost:11434/v1 # required for the openai backend
+        OPENAI_API_KEY=sk-...                     # omit for a local server that needs none
+        DEFAULT_JUDGE_MODEL=qwen3-32b             # the model ids are the endpoint's own
+
+    Setting OPENAI_BASE_URL alone switches the backend to 'openai'.  An explicit
+    MODEL_BACKEND always wins, so MODEL_BACKEND=anthropic with a base URL set
+    keeps using Claude.  ANTHROPIC_API_KEY is only required when the Anthropic
+    backend actually makes a call.
+
 Override via direct env vars (takes precedence over .env):
     $ ANTHROPIC_API_KEY=sk-ant-... verdict eval --target my_agent.py
 
@@ -26,10 +37,14 @@ Why SecretStr for API keys:
     accidental leaks in logs, tracebacks, or error messages much harder.
 """
 
+from __future__ import annotations
+
 from functools import lru_cache
 from pathlib import Path
+from typing import Literal
+from urllib.parse import urlparse
 
-from pydantic import Field, SecretStr
+from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -44,11 +59,25 @@ class Settings(BaseSettings):
     )
 
     # ------------------------------------------------------------------ #
-    # Required                                                             #
+    # Model backend                                                        #
     # ------------------------------------------------------------------ #
 
-    anthropic_api_key: SecretStr
-    """Anthropic API key. Required. Never logged — accessed via .get_secret_value()."""
+    anthropic_api_key: SecretStr | None = None
+    """Anthropic API key. Required for the 'anthropic' backend, which is the
+    default; optional otherwise. Never logged — accessed via .get_secret_value()."""
+
+    model_backend: Literal["anthropic", "openai"] = "anthropic"
+    """Which API Verdict's own agents talk to: Anthropic, or an OpenAI-compatible
+    endpoint. Setting only openai_base_url switches to 'openai'; setting this
+    explicitly always wins."""
+
+    openai_base_url: str | None = None
+    """Root URL of an OpenAI-compatible endpoint, e.g. http://localhost:11434/v1.
+    Verdict POSTs to {openai_base_url}/chat/completions."""
+
+    openai_api_key: SecretStr | None = None
+    """Bearer token for openai_base_url. Leave unset for a local server that
+    needs no key — no Authorization header is then sent."""
 
     # ------------------------------------------------------------------ #
     # Model selection (defaults — all overridable via env)                #
@@ -107,6 +136,66 @@ class Settings(BaseSettings):
 
     langsmith_project: str = "verdict"
     """LangSmith project name to associate traces with."""
+
+    # ------------------------------------------------------------------ #
+    # Validation and derived values                                        #
+    # ------------------------------------------------------------------ #
+
+    @field_validator("openai_base_url")
+    @classmethod
+    def _check_base_url(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        value = value.strip().rstrip("/")
+        if not value:
+            return None
+        parsed = urlparse(value)
+        if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+            raise ValueError(
+                "OPENAI_BASE_URL must be an http(s) URL with a host, "
+                "e.g. http://localhost:11434/v1 — got "
+                f"{value!r}"
+            )
+        return value
+
+    @model_validator(mode="after")
+    def _check_backend(self) -> Settings:
+        if self.resolved_model_backend == "openai" and not self.openai_base_url:
+            raise ValueError(
+                "MODEL_BACKEND=openai needs an endpoint. "
+                "Set OPENAI_BASE_URL (e.g. http://localhost:11434/v1)."
+            )
+        return self
+
+    @property
+    def resolved_model_backend(self) -> Literal["anthropic", "openai"]:
+        """The backend actually in use.
+
+        An explicitly set MODEL_BACKEND wins. Otherwise an openai_base_url on its
+        own means the user wants the OpenAI-compatible backend.
+        """
+        if "model_backend" in self.model_fields_set:
+            return self.model_backend
+        if self.openai_base_url:
+            return "openai"
+        return self.model_backend
+
+
+def require_anthropic_api_key(settings: Settings | None = None) -> str:
+    """Return the Anthropic API key, or raise a clear error naming the variable.
+
+    The key is optional in Settings so that commands which never call a model
+    (``verdict flakiness``, ``verdict compliance``, ``verdict review``, …) work
+    without one. Every place that does call Anthropic goes through this.
+    """
+    settings = settings or get_settings()
+    if settings.anthropic_api_key is None:
+        raise RuntimeError(
+            "No Anthropic API key configured. Set ANTHROPIC_API_KEY in your "
+            "environment or .env file, or point Verdict at an OpenAI-compatible "
+            "endpoint with MODEL_BACKEND=openai and OPENAI_BASE_URL."
+        )
+    return settings.anthropic_api_key.get_secret_value()
 
 
 @lru_cache(maxsize=1)

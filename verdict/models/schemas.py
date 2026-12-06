@@ -264,7 +264,10 @@ class EvalReport(BaseModel):
             "Cost accounting split by source (v0.2.0+). "
             "Shape: {'harness': {'input_tokens': N, 'output_tokens': N, 'estimated_cost_usd': X}, "
             "'target': {'input_tokens': N, 'output_tokens': N, 'estimated_cost_usd': X}, "
-            "'total_cost_usd': X}."
+            "'total_cost_usd': X}. "
+            "Each side also carries 'cost_known': false when a model has no pricing "
+            "entry (any open model); 'total_cost_usd' is then null and "
+            "'unpriced_models' lists them."
         ),
     )
     total_latency_ms: float | None = Field(

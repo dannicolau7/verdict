@@ -19,7 +19,10 @@ tool-definition and model changes, the way CI does for code.
 ## Stack
 
 - Python 3.11–3.13, Poetry (`pyproject.toml`, `poetry.lock`), pydantic v2, click, rich,
-  anthropic SDK, PyYAML. Optional: CrewAI (`verdict-eval[crewai]`).
+  anthropic SDK, httpx, PyYAML. Optional: CrewAI (`verdict-eval[crewai]`).
+- Models: Anthropic by default, or any OpenAI-compatible endpoint (vLLM, Ollama, hosted)
+  via `verdict/llm_client.py` (`MODEL_BACKEND`, `OPENAI_BASE_URL`). Agents never build a
+  client themselves — they call `get_client()`.
 - Web UI (not packaged yet): `web/backend` FastAPI + SQLite (`store.py`), deps in
   `web/backend/requirements.txt`; `web/frontend` React 18 + Vite + TypeScript + Tailwind,
   SSE for live runs.
@@ -34,6 +37,8 @@ verdict/
   agents/            test_generator, executor, judge (XML-delimited, injection-resistant),
                      reporter (deterministic Python), trace_judge, adaptive_generator
   adapters/          TargetAdapter base (concurrency, timeout, caching) + built-ins
+                     (simple_rag, anthropic_llm, openai_compat)
+  llm_client.py      OpenAI-compatible client + get_client() backend factory
   ci/                `verdict diff --base/--head`, `calibrate`, `skills`, `trajectory`: config,
                      git, suite, side runner, gate, calibration, skill regression, Markdown
   stats/             bootstrap CI, proportions (Wilson, Fisher, bootstrap diff), agreement (κ),

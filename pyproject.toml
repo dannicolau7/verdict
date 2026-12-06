@@ -33,6 +33,9 @@ click = ">=8.1.7,<8.2.0"
 rich = ">=13.7.0,<15.0"
 anthropic = ">=0.40.0"
 pyyaml = ">=6.0,<7.0"
+# Already present transitively via the anthropic SDK; declared explicitly because
+# verdict/llm_client.py imports it directly to talk to OpenAI-compatible endpoints.
+httpx = ">=0.27,<1.0"
 
 # Optional: CrewAI integration (required for D9 crew assembly)
 crewai = {version = "1.14.5", optional = true}

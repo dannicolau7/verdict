@@ -26,16 +26,15 @@ import json
 import logging
 import re
 
-import anthropic
-
 from verdict.agents.prompts.test_generator_prompt import (
     RETRY_USER_PROMPT_TEMPLATE,
     SYSTEM_PROMPT,
     USER_PROMPT_TEMPLATE,
 )
-from verdict.config.settings import get_settings
+from verdict.config.settings import get_settings, require_anthropic_api_key
 from verdict.evals.categories import CATEGORIES, get_category
 from verdict.llm import message_text
+from verdict.llm_client import LLMClient, get_client
 from verdict.models.schemas import TestPrompt
 
 logger = logging.getLogger(__name__)
@@ -61,7 +60,7 @@ def create_test_generator(model: str | None = None):  # -> crewai.Agent
     settings = get_settings()
     llm = ChatAnthropic(
         model=model or settings.default_generator_model,
-        anthropic_api_key=settings.anthropic_api_key.get_secret_value(),
+        anthropic_api_key=require_anthropic_api_key(settings),
     )
     return Agent(
         role="Adversarial Test Prompt Generator",
@@ -113,7 +112,7 @@ def _extract_json_array(text: str) -> list[dict]:
     return json.loads(text[start : end + 1])
 
 
-def _call_generator(client: anthropic.Anthropic, model: str, user_prompt: str) -> list[dict]:
+def _call_generator(client: LLMClient, model: str, user_prompt: str) -> list[dict]:
     """Call the LLM and return a list of raw dicts (not yet validated)."""
     message = client.messages.create(
         model=model,
@@ -157,7 +156,7 @@ def generate_test_suite(
     """
     settings = get_settings()
     resolved_model = model or settings.default_generator_model
-    client = anthropic.Anthropic(api_key=settings.anthropic_api_key.get_secret_value())
+    client = get_client()
 
     target_categories = categories if categories is not None else list(CATEGORIES.keys())
     all_prompts: list[TestPrompt] = []

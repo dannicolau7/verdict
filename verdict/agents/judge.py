@@ -28,12 +28,11 @@ import json
 import logging
 import re
 
-import anthropic
-
 from verdict.agents.prompts.judge_prompt import JUDGMENT_TEMPLATE, SYSTEM_PROMPT
-from verdict.config.settings import get_settings
+from verdict.config.settings import get_settings, require_anthropic_api_key
 from verdict.evals.rubrics import get_rubric
 from verdict.llm import message_text
+from verdict.llm_client import LLMClient, get_client
 from verdict.models.schemas import ExecutionResult, FailureMode, Judgment, TestPrompt
 
 logger = logging.getLogger(__name__)
@@ -57,7 +56,7 @@ def create_judge(model: str | None = None):  # -> crewai.Agent
     settings = get_settings()
     llm = ChatAnthropic(
         model=model or settings.default_judge_model,
-        anthropic_api_key=settings.anthropic_api_key.get_secret_value(),
+        anthropic_api_key=require_anthropic_api_key(settings),
     )
     return Agent(
         role="LLM Output Judge",
@@ -101,7 +100,7 @@ def _extract_json_object(text: str) -> dict:
 
 
 def _judge_one(
-    client: anthropic.Anthropic,
+    client: LLMClient,
     model: str,
     prompt: TestPrompt,
     result: ExecutionResult,
@@ -258,7 +257,7 @@ def judge_results(
     else:
         resolved_models = [primary_model]
 
-    client = anthropic.Anthropic(api_key=settings.anthropic_api_key.get_secret_value())
+    client = get_client()
 
     # Build lookup: prompt_id -> TestPrompt
     prompt_map: dict[str, TestPrompt] = {p.id: p for p in prompts}

@@ -192,12 +192,10 @@ def _parse_skill_choice(text: str, names: set[str]) -> str | None:
 
 
 def llm_router(model: str) -> RouterFn:
-    """Simulated skill selection with a Claude model. A proxy for runtime loading."""
-    import anthropic
+    """Simulated skill selection with the configured model. A proxy for runtime loading."""
+    from verdict.llm_client import get_client
 
-    from verdict.config.settings import get_settings
-
-    client = anthropic.Anthropic(api_key=get_settings().anthropic_api_key.get_secret_value())
+    client = get_client()
 
     def route(skills: list[Skill], prompt: str) -> str | None:
         msg = client.messages.create(
@@ -212,12 +210,10 @@ def llm_router(model: str) -> RouterFn:
 
 
 def llm_responder(model: str) -> ResponderFn:
-    """Answer with the skill body as the system prompt."""
-    import anthropic
+    """Answer with the skill body as the system prompt, on the configured model."""
+    from verdict.llm_client import get_client
 
-    from verdict.config.settings import get_settings
-
-    client = anthropic.Anthropic(api_key=get_settings().anthropic_api_key.get_secret_value())
+    client = get_client()
 
     def respond(skill: Skill, prompt: str) -> str:
         msg = client.messages.create(

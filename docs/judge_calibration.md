@@ -38,6 +38,24 @@ Each example contains:
 4. The test suite is run with `pytest -m llm`, which requires a real
    `ANTHROPIC_API_KEY`. CI skips these tests (`-m "not llm"`).
 
+## Open-model judges
+
+These numbers describe a Claude judge. Verdict can also judge with any
+OpenAI-compatible endpoint (`MODEL_BACKEND=openai`, `OPENAI_BASE_URL=…`; see the
+"Open models" section of the README), but no calibration figure here carries over
+to one. Calibrate an open-model judge against your own labels before trusting it:
+
+```bash
+export OPENAI_BASE_URL=http://localhost:11434/v1
+export DEFAULT_JUDGE_MODEL=qwen3:8b
+verdict calibrate --labels evals/human_labels.jsonl --min-kappa 0.7
+```
+
+Smaller open models are more likely to wrap their verdict in prose or in a
+`<think>` block. Verdict strips a leading `<think>` block and a markdown fence
+before parsing, and a judgment that still cannot be parsed after one retry becomes
+a failed judgment flagged `judge_error`, never a silent pass.
+
 ## Quality thresholds
 
 | Metric | Threshold | Rationale |

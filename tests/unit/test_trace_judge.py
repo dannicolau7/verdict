@@ -155,7 +155,7 @@ class TestJudgeTraces:
         mock_client = _make_mock_anthropic(_mock_llm_response(True, 5))
 
         with (
-            patch("verdict.agents.trace_judge.anthropic.Anthropic", return_value=mock_client),
+            patch("verdict.agents.trace_judge.get_client", return_value=mock_client),
             patch("verdict.agents.trace_judge.get_settings") as mock_settings,
         ):
             mock_settings.return_value.default_judge_model = "claude-sonnet-4-6"
@@ -176,7 +176,7 @@ class TestJudgeTraces:
         mock_client = _make_mock_anthropic(failed_response)
 
         with (
-            patch("verdict.agents.trace_judge.anthropic.Anthropic", return_value=mock_client),
+            patch("verdict.agents.trace_judge.get_client", return_value=mock_client),
             patch("verdict.agents.trace_judge.get_settings") as mock_settings,
         ):
             mock_settings.return_value.default_judge_model = "claude-sonnet-4-6"
@@ -192,7 +192,7 @@ class TestJudgeTraces:
         mock_client = _make_mock_anthropic(response)
 
         with (
-            patch("verdict.agents.trace_judge.anthropic.Anthropic", return_value=mock_client),
+            patch("verdict.agents.trace_judge.get_client", return_value=mock_client),
             patch("verdict.agents.trace_judge.get_settings") as mock_settings,
         ):
             mock_settings.return_value.default_judge_model = "claude-sonnet-4-6"
@@ -217,7 +217,7 @@ class TestJudgeTraces:
         mock_client.messages.create.side_effect = [msg_true, msg_false]
 
         with (
-            patch("verdict.agents.trace_judge.anthropic.Anthropic", return_value=mock_client),
+            patch("verdict.agents.trace_judge.get_client", return_value=mock_client),
             patch("verdict.agents.trace_judge.get_settings") as mock_settings,
         ):
             mock_settings.return_value.default_judge_model = "claude-sonnet-4-6"
@@ -278,7 +278,7 @@ class TestJudgeTraces:
         mock_client = _make_mock_anthropic(bad_response)
 
         with (
-            patch("verdict.agents.trace_judge.anthropic.Anthropic", return_value=mock_client),
+            patch("verdict.agents.trace_judge.get_client", return_value=mock_client),
             patch("verdict.agents.trace_judge.get_settings") as mock_settings,
         ):
             mock_settings.return_value.default_judge_model = "claude-sonnet-4-6"
@@ -333,7 +333,7 @@ class TestJudgeTraces:
         mock_client = _make_mock_anthropic(error_response)
 
         with (
-            patch("verdict.agents.trace_judge.anthropic.Anthropic", return_value=mock_client),
+            patch("verdict.agents.trace_judge.get_client", return_value=mock_client),
             patch("verdict.agents.trace_judge.get_settings") as mock_settings,
         ):
             mock_settings.return_value.default_judge_model = "claude-sonnet-4-6"
@@ -357,7 +357,7 @@ class TestJudgeTraces:
         )
 
         with (
-            patch("verdict.agents.trace_judge.anthropic.Anthropic", return_value=mock_client),
+            patch("verdict.agents.trace_judge.get_client", return_value=mock_client),
             patch("verdict.agents.trace_judge.get_settings") as mock_settings,
         ):
             mock_settings.return_value.default_judge_model = "claude-sonnet-4-6"

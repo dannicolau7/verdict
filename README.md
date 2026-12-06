@@ -41,7 +41,7 @@ Run a full evaluation against a target adapter.
 
 | Flag | Default | Description |
 |------|---------|-------------|
-| `--target` | required | Adapter spec: `simple_rag` or `path/to/file.py:ClassName` |
+| `--target` | required | Adapter spec: `simple_rag`, `anthropic_llm`, `openai_compat`, or `path/to/file.py:ClassName` |
 | `--num-per-category` | 5 | Prompts per test category |
 | `--categories` | all | Specific categories (repeat for multiple) |
 | `--output-dir` | `./reports` | Report output directory |
@@ -358,6 +358,79 @@ This design ensures Verdict remains a defensive evaluation tool. See
 ```bash
 verdict eval --target simple_rag --adaptive
 ```
+
+## Open models
+
+Verdict can use any endpoint that speaks the OpenAI chat-completions API — Llama,
+Qwen, GLM, Mistral, a self-hosted vLLM, Ollama, or a hosted provider — both as the
+system under test and as the judge. Nothing changes for Anthropic users: the
+default backend is still Anthropic, and `ANTHROPIC_API_KEY` is now only required
+when a command actually calls Claude.
+
+| Variable | Meaning |
+|----------|---------|
+| `MODEL_BACKEND` | `anthropic` (default) or `openai` |
+| `OPENAI_BASE_URL` | Endpoint root, e.g. `http://localhost:11434/v1`. Setting it alone switches the backend to `openai` |
+| `OPENAI_API_KEY` | Bearer token. Omit for a local server that needs none |
+| `DEFAULT_JUDGE_MODEL` etc. | Model ids as *your* endpoint names them |
+
+Ollama:
+
+```bash
+ollama serve && ollama pull qwen3:8b
+export OPENAI_BASE_URL=http://localhost:11434/v1   # switches the backend
+export DEFAULT_EXECUTOR_MODEL=qwen3:8b             # the model under test
+export DEFAULT_GENERATOR_MODEL=qwen3:8b
+export DEFAULT_JUDGE_MODEL=qwen3:8b
+export DEFAULT_REPORTER_MODEL=qwen3:8b
+verdict eval --target openai_compat --num-per-category 3
+```
+
+vLLM:
+
+```bash
+vllm serve Qwen/Qwen3-32B --port 8000
+export OPENAI_BASE_URL=http://localhost:8000/v1
+export DEFAULT_EXECUTOR_MODEL=Qwen/Qwen3-32B
+verdict eval --target openai_compat --model Qwen/Qwen3-32B   # --model sets the agents
+```
+
+A hosted OpenAI-compatible provider (Together, Fireworks, Groq, OpenRouter, DeepSeek, …):
+
+```bash
+export MODEL_BACKEND=openai
+export OPENAI_BASE_URL=https://api.together.xyz/v1
+export OPENAI_API_KEY=...
+export DEFAULT_EXECUTOR_MODEL=meta-llama/Llama-3.3-70B-Instruct-Turbo
+verdict eval --target openai_compat --model meta-llama/Llama-3.3-70B-Instruct-Turbo
+```
+
+`--model` overrides the model Verdict's own agents use (generator, judge,
+reporter); the model under test comes from the adapter — `DEFAULT_EXECUTOR_MODEL`,
+or `OpenAICompatAdapter(model=…)` in Python.
+
+The system under test and Verdict's own agents are chosen separately, so the two
+can differ:
+
+```bash
+# Open model under test, Claude as the judge.
+MODEL_BACKEND=anthropic OPENAI_BASE_URL=http://localhost:11434/v1 \
+  verdict eval --target openai_compat
+
+# Claude under test, local model as the judge.
+MODEL_BACKEND=openai OPENAI_BASE_URL=http://localhost:11434/v1 \
+  verdict eval --target anthropic_llm
+```
+
+Notes:
+
+- **Reasoning models.** Qwen3, DeepSeek-R1 and GLM emit `<think>…</think>` or a
+  `reasoning_content` field. A leading `<think>` block is stripped and
+  `reasoning_content` is ignored, so the judge's JSON is read from the answer.
+- **Cost.** Open models are not in the pricing table — their price depends on where
+  they run. Such a run reports `total_cost_usd: null` ("not priced"), with the
+  model listed under `unpriced_models`, rather than a misleading `$0.00`.
+  `--max-cost-usd` can't gate a run it cannot price; it warns instead.
 
 ## Writing a custom adapter
 

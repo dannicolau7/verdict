@@ -9,6 +9,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Open models.** Verdict now works with any OpenAI-compatible endpoint — vLLM,
+  Ollama, llama.cpp, or a hosted provider — as the system under test *and* as the
+  judge. `MODEL_BACKEND=openai` with `OPENAI_BASE_URL` (and `OPENAI_API_KEY` where
+  the endpoint needs one) switches every agent over; setting only `OPENAI_BASE_URL`
+  does the same, and an explicit `MODEL_BACKEND` always wins. New
+  `verdict/llm_client.py` speaks the small slice of the Anthropic SDK the agents
+  use, so nothing else changed: `--target openai_compat` evaluates an open model,
+  bounded retries cover 429/5xx, and a leading `<think>` block (Qwen3, DeepSeek-R1,
+  GLM) is stripped so the judge's JSON is read from the answer, not the reasoning.
+  Open models have no pricing entry, so such a run reports its cost as unknown
+  (`total_cost_usd: null`, `unpriced_models: [...]`) rather than as `$0.00`.
+  `--target anthropic_llm` now resolves as a built-in name too, as its docs said.
+
 - **`verdict skills`** — regression tests for `SKILL.md` skills. Per skill, a YAML golden
   suite of trigger cases (right skill picked, or none) and judged output cases runs
   `--runs` times and is compared with a stored baseline: Wilson CI per skill, Fisher's
@@ -18,6 +31,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   A case that always passed and now fails most runs gates on its own, a skill that was in
   the baseline and has no results now fails the gate, and a judgment that never comes
   back counts as a failed run.
+
+### Changed
+
+- **`ANTHROPIC_API_KEY` is optional.** It is required only where Anthropic is
+  actually called, and the error then names the variable. A missing key no longer
+  crashes commands that never call a model (`verdict flakiness`, `compliance`,
+  `review`, …).
+- **An unpriced model no longer fakes a total.** `cost_breakdown` carries
+  `cost_known` per side and `total_cost_usd` is `null` unless *both* the harness
+  and the target could be priced. Previously a run with an unpriced harness model
+  reported the target-only cost as the total.
 
 ## [0.8.1] — 2026-10-30
 

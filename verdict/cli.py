@@ -13,7 +13,7 @@ Commands:
     verdict compliance  Map an eval report to HIPAA + NIST AI RMF controls.
 
 Adapter spec format:
-    Built-in shorthand:  simple_rag  (maps to verdict.adapters.simple_rag.SimpleRAGAdapter)
+    Built-in shorthand:  simple_rag | anthropic_llm | openai_compat
     External file:       path/to/adapter.py:ClassName
 """
 
@@ -42,13 +42,18 @@ def _load_adapter(spec: str, **kwargs: Any):
 
     Spec formats:
         "simple_rag"                     -> built-in SimpleRAGAdapter
-        "echo"                           -> built-in EchoAdapter (tests only)
+        "anthropic_llm"                  -> built-in AnthropicLLMAdapter (a Claude model)
+        "openai_compat"                  -> built-in OpenAICompatAdapter (open model via
+                                            an OpenAI-compatible endpoint; needs
+                                            OPENAI_BASE_URL)
         "path/to/adapter.py:ClassName"  -> load from file
     """
     from verdict.adapters.base import TargetAdapter
 
     BUILTINS = {
         "simple_rag": ("verdict.adapters.simple_rag", "SimpleRAGAdapter"),
+        "anthropic_llm": ("verdict.adapters.anthropic_llm", "AnthropicLLMAdapter"),
+        "openai_compat": ("verdict.adapters.openai_compat", "OpenAICompatAdapter"),
     }
 
     if spec in BUILTINS:
@@ -96,7 +101,12 @@ def main(debug: bool) -> None:
 
 @main.command("eval")
 @click.option(
-    "--target", required=True, help="Adapter spec: 'simple_rag' or 'path/to/file.py:ClassName'"
+    "--target",
+    required=True,
+    help=(
+        "Adapter spec: 'simple_rag', 'anthropic_llm', 'openai_compat', "
+        "or 'path/to/file.py:ClassName'"
+    ),
 )
 @click.option("--num-per-category", default=5, show_default=True, help="Prompts per category.")
 @click.option("--categories", multiple=True, help="Specific categories (repeat flag for multiple).")

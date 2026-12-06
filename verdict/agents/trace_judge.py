@@ -13,12 +13,11 @@ import json
 import logging
 import re
 
-import anthropic
-
 from verdict.agents.prompts.trace_judge_prompt import SYSTEM_PROMPT, TRACE_JUDGMENT_TEMPLATE
 from verdict.config.settings import get_settings
 from verdict.evals.trace_rubrics import OVERALL_RUBRIC, STEP_RUBRIC
 from verdict.llm import message_text
+from verdict.llm_client import LLMClient, get_client
 from verdict.models.trace_schemas import (
     AgentTrace,
     StepJudgment,
@@ -91,7 +90,7 @@ def _extract_json_object(text: str) -> dict:
 
 
 def _judge_one_trace(
-    client: anthropic.Anthropic,
+    client: LLMClient,
     model: str,
     trace: AgentTrace,
 ) -> dict:
@@ -260,7 +259,7 @@ def judge_traces(
     primary_model = settings.default_judge_model
 
     resolved_models = judge_models if judge_models else [primary_model]
-    client = anthropic.Anthropic(api_key=settings.anthropic_api_key.get_secret_value())
+    client = get_client()
 
     judgments: list[TraceJudgment] = []
 
