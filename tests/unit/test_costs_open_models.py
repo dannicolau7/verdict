@@ -68,3 +68,45 @@ def test_a_report_with_an_unpriced_model_still_validates():
     )
     assert report.cost_breakdown is not None
     assert report.cost_breakdown["total_cost_usd"] is None
+
+
+def test_a_pre_v0_9_stored_report_with_a_null_cost_still_loads():
+    """Reports written before v0.9 used estimated_cost_usd=null for 'unpriced'."""
+    report = EvalReport(
+        run_id="r", target_system="t", total_tests=0, pass_rate=1.0,
+        cost_breakdown={
+            "harness": {"input_tokens": 10, "output_tokens": 5, "estimated_cost_usd": None},
+            "target": {"input_tokens": 100, "output_tokens": 50, "estimated_cost_usd": 0.001},
+            "total_cost_usd": 0.001,
+        },
+    )
+    assert report.cost_breakdown["harness"]["estimated_cost_usd"] is None
+
+
+def test_a_cost_breakdown_with_a_non_numeric_cost_is_still_refused():
+    import pytest
+
+    with pytest.raises(ValueError):
+        EvalReport(
+            run_id="r", target_system="t", total_tests=0, pass_rate=1.0,
+            cost_breakdown={"target": {"estimated_cost_usd": "free"}},
+        )
+
+
+def test_max_cost_guardrail_warns_when_the_run_is_unpriced(caplog):
+    from verdict.cli_utils.guardrails import check_guardrails
+
+    report = EvalReport(
+        run_id="r", target_system="t", total_tests=0, pass_rate=1.0,
+        cost_breakdown={
+            "harness": {"estimated_cost_usd": 0.0, "cost_known": False},
+            "target": {"estimated_cost_usd": 0.0, "cost_known": False},
+            "total_cost_usd": None,
+            "unpriced_models": ["qwen3-32b"],
+        },
+    )
+    with caplog.at_level("WARNING"):
+        passed, breaches = check_guardrails(report, max_cost_usd=1.0)
+    assert (passed, breaches) == (True, [])
+    assert "not enforced" in caplog.text
+    assert "qwen3-32b" in caplog.text

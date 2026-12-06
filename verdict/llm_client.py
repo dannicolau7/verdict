@@ -35,6 +35,7 @@ import re
 import time
 from dataclasses import dataclass, field
 from typing import Any
+from urllib.parse import urlsplit, urlunsplit
 
 import httpx
 
@@ -136,6 +137,23 @@ def _excerpt(text: str) -> str:
     if len(text) > _BODY_EXCERPT_CHARS:
         return text[:_BODY_EXCERPT_CHARS] + "…"
     return text
+
+
+def safe_url(url: str) -> str:
+    """The endpoint URL with any embedded credential removed.
+
+    Error messages name the endpoint, and an ExecutionResult's ``error`` is
+    stored in the report, so a key some providers put in the URL
+    (``https://user:token@host/v1``, ``?api_key=…``) must never survive here.
+    """
+    parsed = urlsplit(url)
+    netloc = parsed.hostname or ""
+    if parsed.port:
+        netloc += f":{parsed.port}"
+    if parsed.username or parsed.password:
+        netloc = f"***@{netloc}"
+    query = "***" if parsed.query else ""
+    return urlunsplit((parsed.scheme, netloc, parsed.path, query, ""))
 
 
 def strip_reasoning(text: str) -> str:
@@ -249,7 +267,18 @@ class OpenAICompatClient:
     def _body(self, kwargs: dict[str, Any]) -> dict[str, Any]:
         messages: list[dict[str, Any]] = []
         system = kwargs.pop("system", None)
-        if isinstance(system, str) and system:
+        if system is not None and not isinstance(system, str):
+            # Never drop a system prompt silently: the judge's injection
+            # resistance lives in it.  Anthropic also accepts a list of content
+            # blocks, so flatten that; anything else is a programming error.
+            flattened = _content_to_text(system)
+            if flattened is None:
+                raise OpenAICompatError(
+                    "OpenAI-compatible backend cannot send a system prompt of type "
+                    f"{type(system).__name__}; pass a string or a list of text blocks."
+                )
+            system = flattened
+        if system:
             messages.append({"role": "system", "content": system})
         messages.extend(kwargs.pop("messages", None) or [])
 
@@ -282,8 +311,8 @@ class OpenAICompatClient:
             except httpx.HTTPError as exc:
                 # Transport failure: no status, and the message must not echo the key.
                 raise OpenAICompatError(
-                    f"Could not reach the OpenAI-compatible endpoint at {self._url}: "
-                    f"{type(exc).__name__}: {exc}"
+                    f"Could not reach the OpenAI-compatible endpoint at "
+                    f"{safe_url(self._url)}: {type(exc).__name__}: {exc}"
                 ) from exc
 
             if response.status_code in _RETRY_STATUSES and attempt < self._max_retries:

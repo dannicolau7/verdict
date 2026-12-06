@@ -324,18 +324,27 @@ class EvalReport(BaseModel):
 
     @model_validator(mode="after")
     def cost_breakdown_shape(self) -> EvalReport:
-        """If cost_breakdown is set, harness and target must have estimated_cost_usd."""
+        """If cost_breakdown is set, harness and target must carry estimated_cost_usd.
+
+        null is accepted: reports written before v0.9 used it for "unpriced", and a
+        stored report must stay loadable.
+        """
         cb = self.cost_breakdown
         if cb is None:
             return self
         for key in ("harness", "target"):
             if key in cb:
                 entry = cb[key]
-                if not isinstance(entry, dict) or not isinstance(
-                    entry.get("estimated_cost_usd"), (int, float)
-                ):
+                if not isinstance(entry, dict) or "estimated_cost_usd" not in entry:
                     raise ValueError(
-                        f"cost_breakdown['{key}'] must be a dict with numeric 'estimated_cost_usd'"
+                        f"cost_breakdown['{key}'] must be a dict with an "
+                        "'estimated_cost_usd' entry"
+                    )
+                cost = entry["estimated_cost_usd"]
+                if cost is not None and not isinstance(cost, (int, float)):
+                    raise ValueError(
+                        f"cost_breakdown['{key}']['estimated_cost_usd'] must be a "
+                        "number or null"
                     )
         return self
 

@@ -12,7 +12,11 @@ Exit code convention (enforced by cli.py):
 
 from __future__ import annotations
 
+import logging
+
 from verdict.models.schemas import EvalReport
+
+logger = logging.getLogger(__name__)
 
 
 def check_guardrails(
@@ -50,9 +54,17 @@ def check_guardrails(
                 f"Cost guardrail breached: actual ${actual_cost:.4f} > "
                 f"max ${max_cost_usd:.4f}"
             )
-        elif actual_cost is None and max_cost_usd is not None:
-            # Cost data unavailable — warn but don't fail
-            pass
+        elif actual_cost is None:
+            # Cost data unavailable (an unpriced model, or missing token usage).
+            # Say so loudly: the gate is silently not enforced for this run.
+            unpriced = (report.cost_breakdown or {}).get("unpriced_models")
+            detail = f" (no pricing for {', '.join(unpriced)})" if unpriced else ""
+            logger.warning(
+                "Cost guardrail not enforced: this run's total cost is unknown%s, "
+                "so --max-cost-usd $%.4f could not be checked.",
+                detail,
+                max_cost_usd,
+            )
 
     # ------------------------------------------------------------------ #
     # Latency guardrail                                                    #

@@ -16,6 +16,7 @@ from verdict.llm_client import (
     OpenAICompatClient,
     OpenAICompatError,
     get_client,
+    safe_url,
     strip_reasoning,
 )
 
@@ -425,3 +426,57 @@ class TestGetClient:
         with pytest.raises(ValueError) as exc:
             get_client("llamafile")
         assert "llamafile" in str(exc.value)
+
+
+# ---------------------------------------------------------------------------
+# Regression: a system prompt is never dropped, a URL never carries a secret
+# ---------------------------------------------------------------------------
+
+
+class TestSystemPromptIsNeverDropped:
+    """The judge's injection resistance lives in its system prompt."""
+
+    def _body_for(self, system):
+        seen: dict = {}
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            seen["body"] = json.loads(request.content)
+            return httpx.Response(200, json=_completion("ok"))
+
+        _client(handler).messages.create(
+            model="m", max_tokens=8, system=system, messages=[{"role": "user", "content": "q"}]
+        )
+        return seen["body"]
+
+    def test_block_list_system_prompt_is_flattened_not_dropped(self):
+        body = self._body_for([{"type": "text", "text": "You are a judge."}])
+        assert body["messages"][0] == {"role": "system", "content": "You are a judge."}
+
+    def test_unsendable_system_prompt_raises_instead_of_being_dropped(self):
+        with pytest.raises(OpenAICompatError) as exc:
+            self._body_for(12345)
+        assert "system prompt" in str(exc.value)
+
+    def test_no_system_prompt_still_sends_only_the_user_message(self):
+        assert self._body_for(None)["messages"] == [{"role": "user", "content": "q"}]
+
+
+class TestUrlRedaction:
+    def test_a_key_in_the_base_url_never_reaches_the_error(self):
+        def handler(request: httpx.Request) -> httpx.Response:
+            raise httpx.ConnectError("refused")
+
+        client = _client(
+            handler, base_url=f"https://user:{SECRET}@host/v1?api_key={SECRET}", max_retries=0
+        )
+        with pytest.raises(OpenAICompatError) as exc:
+            client.messages.create(
+                model="m", max_tokens=8, messages=[{"role": "user", "content": "q"}]
+            )
+        assert SECRET not in str(exc.value)
+        assert "host/v1" in str(exc.value)
+
+    def test_safe_url_keeps_scheme_host_port_and_path(self):
+        assert safe_url("http://localhost:11434/v1/chat/completions") == (
+            "http://localhost:11434/v1/chat/completions"
+        )
