@@ -26,6 +26,10 @@ verdict eval --target simple_rag --num-per-category 5
 # Did this prompt/skill/tool change make my agent worse?
 verdict diff --base origin/main --head HEAD --config verdict.yaml
 
+# Same agent, two models: what got worse, what got better, what it costs
+verdict migrate --from-model claude-sonnet-5-5 --to-model qwen3-32b \
+                --to-base-url http://gpu:8000/v1 --suite evals/core.jsonl --trials 3
+
 # How well does the judge agree with human labels?
 verdict calibrate --labels evals/human_labels.jsonl --min-kappa 0.7
 
@@ -125,6 +129,18 @@ In GitHub Actions, check out with `fetch-depth: 0` so the base ref is available.
 
 The older adapter-vs-adapter mode still works:
 `verdict diff --target-a simple_rag --target-b path/to/v2.py:V2Adapter --num 10`.
+
+### `verdict migrate`
+
+**Did moving to another model make my agent worse?** One suite, two models, one
+verdict — see [Model migration](#model-migration) for the flags, the rule behind
+the verdict and what it does not prove.
+
+```bash
+verdict migrate --from-model claude-sonnet-5-5 \
+                --to-model qwen3-32b --to-base-url http://gpu:8000/v1 \
+                --suite evals/core.jsonl --trials 3 -o reports/
+```
 
 ### `verdict import` and `verdict review`
 
@@ -358,6 +374,110 @@ This design ensures Verdict remains a defensive evaluation tool. See
 ```bash
 verdict eval --target simple_rag --adaptive
 ```
+
+## Model migration
+
+**Moving an agent from one model to another, with the evidence.** `verdict migrate`
+runs **one** suite against **two** models — the same cases, each `--trials` times,
+judged by the same judge — and answers the question a migration actually turns on:
+what got worse, what got better, what is just flaky, and what it costs.
+
+```bash
+verdict migrate --from-model claude-sonnet-5-5 \
+                --to-model qwen3-32b --to-base-url http://gpu:8000/v1 \
+                --suite evals/core.jsonl --trials 3 -o reports/
+```
+
+Three shapes, all supported:
+
+```bash
+# 1. Claude → an open model on your own GPU
+verdict migrate --from-model claude-sonnet-5-5 \
+                --to-model qwen3-32b --to-base-url http://gpu:8000/v1 \
+                --suite evals/core.jsonl --trials 3
+
+# 2. One open model → another (two endpoints, or the same weights on two servers)
+verdict migrate --from-model meta-llama/Llama-3.3-70B-Instruct \
+                --from-base-url https://api.together.xyz/v1 \
+                --to-model qwen3-32b --to-base-url http://gpu:8000/v1 \
+                --suite evals/core.jsonl --trials 3
+
+# 3. Your own agent, with the model as a constructor argument
+verdict migrate --target agent/adapter.py:SupportAgent \
+                --from-model claude-sonnet-5-5 --to-model qwen3-32b \
+                --suite evals/core.jsonl --trials 5
+```
+
+Without `--target`, a `claude-*` model id goes to the Anthropic API and anything
+else to an OpenAI-compatible endpoint, which needs that side's base URL (or
+`OPENAI_BASE_URL`). With `--target`, your adapter is built once per side as
+`SupportAgent(model=…)`, so its constructor must take a `model` keyword — and
+`base_url` too if you pass one.
+
+| Flag | Default | Description |
+|------|---------|-------------|
+| `--from-model` / `--to-model` | — | The two models (required) |
+| `--from-base-url` / `--to-base-url` | — | Endpoint for an open model on that side |
+| `--target` | — | Your own adapter, `file.py:Class`, built with `model=` |
+| `--suite` | — | Suite JSONL, run unchanged on both sides |
+| `--num-per-category` | 5 | Generate a suite once instead of loading one |
+| `--trials` | 3 | Runs of every case per model |
+| `--judge-model` | from settings | The same judge scores both sides |
+| `--max-pass-rate-drop` | `0.05` | A drop at least this big, if significant, blocks |
+| `--significance` | `0.05` | p below this counts as significant |
+| `--block-on-severity` | `high` | One regressed case at or above this blocks |
+| `--stats` / `--seed` | `fisher` / `0` | Test for the difference; bootstrap is seeded |
+| `-o` / `--output-dir` | `reports` | `verdict-migrate.md` and `verdict-migrate.json` |
+
+### What the verdict means
+
+Every case is one of five things: **unchanged pass**, **unchanged fail**,
+**regression** (passed every trial on the old model, failed every trial on the
+new one), **improvement** (the reverse), or **flaky** (the same case both passed
+and failed within one model's trials). A case that passed 2 of 3 times on both
+models is flaky, not a regression — which is why `--trials 1` is not enough.
+
+The headline pass rate counts **cases, not trials**: each case contributes one
+outcome, the majority of its trials. Repeats of one case are not independent
+observations, so testing on the pooled trials would overstate the evidence. The
+pooled number is reported too, labelled as such.
+
+Then one of three conclusions, from a rule you can read and disagree with:
+
+| Verdict | When |
+|---|---|
+| ❌ **Do not move** | A regression on a case at `--block-on-severity` or above, **or** a drop of at least `--max-pass-rate-drop` that is significant at `--significance` |
+| ⚠️ **Move with caveats** | Anything else worth naming: a lesser regression, a big drop this suite cannot prove, a case that became flaky, too few cases to detect the drop the rule allows, or runs that errored |
+| ✅ **Safe to move** | No regression and nothing to name |
+
+Exit code is **2** for "do not move", 0 otherwise. The reasoning behind each
+threshold is in [docs/model_migration.md](docs/model_migration.md).
+
+### What it does not prove
+
+- **Only what the suite asks.** Coverage is the suite. Traffic mix, long
+  conversations, tool failures, other languages and load are not tested.
+- **The judge is a model.** Pass and fail are an LLM judge's opinion, applied
+  equally to both sides. Run `verdict calibrate` on the suite to find out how far
+  that opinion is from a human's.
+- **Not a tuned comparison.** Both models see the suite unchanged; a model that
+  does worse here may do better with a prompt written for it.
+- **Cost is reported, not promised.** An open model has no entry in the pricing
+  table, so the report says *the cost difference is not known* and shows both
+  models' token counts instead of implying a saving. Price it where you will run
+  it, and apply that to the token counts. Cost is deliberately not part of the
+  verdict rule — the verdict is about behaviour.
+
+### Try it without an API key
+
+```bash
+python examples/model_migration_demo.py
+```
+
+One small agent, two stubbed endpoints, three planted differences (a refusal that
+stops working, a format instruction that starts working, one flaky case). The
+aggregate pass rate is identical on both models and the verdict is still "do not
+move" — which is the point.
 
 ## Open models
 

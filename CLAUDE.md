@@ -32,8 +32,9 @@ tool-definition and model changes, the way CI does for code.
 
 ```
 verdict/
-  cli.py             click entry point: eval | diff | calibrate | skills | trajectory |
-                     sample-size | import | review | flakiness | compliance | trace-eval
+  cli.py             click entry point: eval | diff | migrate | calibrate | skills |
+                     trajectory | sample-size | import | review | flakiness | compliance |
+                     trace-eval
   agents/            test_generator, executor, judge (XML-delimited, injection-resistant),
                      reporter (deterministic Python), trace_judge, adaptive_generator
   adapters/          TargetAdapter base (concurrency, timeout, caching) + built-ins
@@ -41,6 +42,8 @@ verdict/
   llm_client.py      OpenAI-compatible client + get_client() backend factory
   ci/                `verdict diff --base/--head`, `calibrate`, `skills`, `trajectory`: config,
                      git, suite, side runner, gate, calibration, skill regression, Markdown
+  migration/         `verdict migrate`: same suite on two models — case classification,
+                     the three-verdict rule (docs/model_migration.md), client-facing report
   stats/             bootstrap CI, proportions (Wilson, Fisher, bootstrap diff), agreement (κ),
                      nondeterminism (pass@k, pass^k, flaky, sample size)
   orchestration/     legacy adapter-vs-adapter diff (`--target-a/--target-b`)

@@ -72,6 +72,21 @@ class AnthropicLLMAdapter(TargetAdapter):
         import asyncio
         response = await asyncio.to_thread(self._client.messages.create, **msg_kwargs)
         text = message_text(response)
-        tokens = (response.usage.input_tokens + response.usage.output_tokens
-                  if response.usage else None)
-        return self.make_result(prompt_id, text, token_count=tokens)
+        usage = getattr(response, "usage", None)
+        input_tokens = getattr(usage, "input_tokens", 0) or 0
+        output_tokens = getattr(usage, "output_tokens", 0) or 0
+        total = input_tokens + output_tokens
+
+        result = self.make_result(prompt_id, text, token_count=total or None)
+        # Claude models are in the pricing table, so the input/output split and the
+        # model id are what let a report price this run (`verdict migrate` compares
+        # the two models' cost).  Without the split only a total is known, and a
+        # total cannot be priced.
+        result.model_used = self._model
+        if total:
+            result.token_usage = {
+                "input_tokens": input_tokens,
+                "output_tokens": output_tokens,
+                "total_tokens": total,
+            }
+        return result
