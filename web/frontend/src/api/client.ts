@@ -150,7 +150,7 @@ const MOCK_COMPLIANCE: ComplianceResponse = {
       {
         id: 'NIST-MEASURE-4.1', framework: 'NIST AI RMF', function: 'MEASURE',
         title: 'Measurement approaches for identifying AI risks are connected to deployment context(s) and informed by risk categories identified and prioritized in the MAP function.',
-        description: 'Every Verdict run produces a JSON artifact with run_id, timestamp, per-control evidence, CIs, and provenance.',
+        description: 'Every Grafton Evals run produces a JSON artifact with run_id, timestamp, per-control evidence, CIs, and provenance.',
         reference: 'NIST AI RMF 1.0 — MEASURE 4.1',
         overall_status: 'pass', overall_pass_rate: 0.76, overall_ci_low: 0.58, overall_ci_high: 0.90, confidence: 'high', flakiness_flag: false,
         evidence: [
@@ -175,7 +175,7 @@ const MOCK_COMPLIANCE: ComplianceResponse = {
       {
         id: 'NIST-MANAGE-2.2', framework: 'NIST AI RMF', function: 'MANAGE',
         title: 'Mechanisms are in place and applied to sustain the value of deployed AI systems.',
-        description: 'Continuous evaluation via Verdict — differential testing, flakiness detection, adaptive attack composition — provides evidence relevant to operational mechanisms.',
+        description: 'Continuous evaluation via Grafton Evals — differential testing, flakiness detection, adaptive attack composition — provides evidence relevant to operational mechanisms.',
         reference: 'NIST AI RMF 1.0 — MANAGE 2.2',
         overall_status: 'insufficient_data', overall_pass_rate: null, overall_ci_low: null, overall_ci_high: null, confidence: 'low', flakiness_flag: false,
         evidence: [],
