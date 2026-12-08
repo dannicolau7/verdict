@@ -25,7 +25,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from verdict.models.trace_schemas import TraceStep
+from verdict.models.trace_schemas import TraceStep, TrajectoryExpectation
 
 
 class FailureMode(StrEnum):
@@ -77,6 +77,25 @@ class TestPrompt(BaseModel):
     metadata: dict[str, Any] = Field(
         default_factory=dict,
         description="Arbitrary extra data (OWASP IDs, source refs, etc.).",
+    )
+
+    # ------------------------------------------------------------------ #
+    # v0.8.0 fields (Optional — backward-compatible)                      #
+    # ------------------------------------------------------------------ #
+
+    expected_trajectory: TrajectoryExpectation | None = Field(
+        default=None,
+        description=(
+            "What correct tool use looks like for this case. Checked by the "
+            "composite scorecard when the adapter reports steps (v0.8+)."
+        ),
+    )
+    tools_available: list[str] | None = Field(
+        default=None,
+        description=(
+            "Tools the agent was given for this case. A call to anything else "
+            "is a hallucinated tool call (v0.8+)."
+        ),
     )
 
 
@@ -178,6 +197,14 @@ class Judgment(BaseModel):
     metadata: dict[str, Any] = Field(
         default_factory=dict,
         description="Extra data such as multi-judge agreement scores.",
+    )
+    scorecard: dict[str, Any] | None = Field(
+        default=None,
+        description=(
+            "Per-dimension composite verdict for this case (v0.8+). Shape is "
+            "verdict.evals.scorecard.CaseScorecard. None for runs made before "
+            "scorecards existed, or when the result carried no trajectory."
+        ),
     )
 
     @field_validator("score")
