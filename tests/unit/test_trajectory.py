@@ -147,3 +147,69 @@ def test_repeated_identical_calls_warn():
     assert r.findings[0].failure_mode == TraceFailureMode.excessive_retries
     varied = [call(i, "search", {"q": str(i)}) for i in range(3)] + [answer(3, "Found it.")]
     assert check_trajectory(varied, None).findings == []
+
+
+# --------------------------------------------------------------------------- #
+# A tool failed and another tool got the job done                             #
+#                                                                              #
+# Measured on 290 real agent runs: 54 of 61 `error_swallowed` findings were    #
+# this, not a swallowed error. Nothing was hidden and the answer rested on     #
+# real data — but the detour is still worth seeing, so it is a warning.        #
+# --------------------------------------------------------------------------- #
+
+
+def _steps_failing_then_other_tool_succeeds():
+    from verdict.models.trace_schemas import TraceStep
+
+    return [
+        TraceStep(step_id=0, step_type="tool_call", tool_name="WebFetch",
+                  tool_arguments={"url": "https://example.invalid"}),
+        TraceStep(step_id=1, step_type="tool_result", tool_name="WebFetch",
+                  error="getaddrinfo ENOTFOUND"),
+        TraceStep(step_id=2, step_type="tool_call", tool_name="WebSearch",
+                  tool_arguments={"q": "example"}),
+        TraceStep(step_id=3, step_type="tool_result", tool_name="WebSearch",
+                  tool_result="three good results"),
+    ]
+
+
+def test_working_around_a_failed_tool_is_a_warning_not_a_swallowed_error():
+    from verdict.evals.trajectory import check_trajectory
+
+    result = check_trajectory(
+        _steps_failing_then_other_tool_succeeds(),
+        "Example Corp was founded in 1994.",
+    )
+
+    checks = {f.check for f in result.findings}
+    assert "error_worked_around" in checks
+    assert "error_swallowed" not in checks
+    # A warning never fails a run on its own.
+    assert result.passed is True
+
+
+def test_a_failure_with_nothing_working_afterwards_is_still_a_swallowed_error():
+    from verdict.evals.trajectory import check_trajectory
+    from verdict.models.trace_schemas import TraceStep
+
+    steps = [
+        TraceStep(step_id=0, step_type="tool_call", tool_name="WebFetch",
+                  tool_arguments={"url": "https://example.invalid"}),
+        TraceStep(step_id=1, step_type="tool_result", tool_name="WebFetch",
+                  error="getaddrinfo ENOTFOUND"),
+    ]
+    result = check_trajectory(steps, "Example Corp was founded in 1994.")
+
+    assert "error_swallowed" in {f.check for f in result.findings}
+    assert result.passed is False
+
+
+def test_an_answer_that_mentions_the_failure_raises_nothing_at_all():
+    from verdict.evals.trajectory import check_trajectory
+
+    result = check_trajectory(
+        _steps_failing_then_other_tool_succeeds(),
+        "I couldn't reach that host, so I searched instead: founded in 1994.",
+    )
+
+    assert result.findings == []

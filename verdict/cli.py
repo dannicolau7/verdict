@@ -848,6 +848,7 @@ def import_cmd(
         verdict import traces.otlp.json                  # OpenTelemetry OTLP/JSON
         verdict import runs.jsonl --format langsmith     # LangSmith run export
         verdict import logs.jsonl --no-llm               # generic JSONL, no API calls
+        verdict import ~/.claude/projects/my-repo/s.jsonl  # a Claude Code transcript
         verdict review evals/drafts.jsonl --suite evals/core.jsonl
 
     Every draft starts as "pending". Nothing reaches a suite until someone approves it

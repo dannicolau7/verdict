@@ -14,7 +14,10 @@ and always runs degradation checks that need no expectation:
         agent_error      the agent crashed                                   (error)
         empty_output     no final output                                     (error)
         unknown_tool     tool not in tools_available                         (error)
-        error_swallowed  a tool failed and the final answer never says so    (error)
+        error_swallowed  a tool failed, nothing else worked, and the answer
+                         never says so                                        (error)
+        error_worked_around  a tool failed and another tool got the job done,
+                         unmentioned                                          (warning)
         empty_result     a tool returned nothing and the answer didn't say so (warning)
         repeated_call    same tool + arguments called 3+ times               (warning)
 
@@ -174,20 +177,38 @@ def check_trajectory(
 
     tool_steps = [s for s in steps if s.step_type in ("tool_call", "tool_result")]
 
+    def _usable(t: TraceStep) -> bool:
+        return t.tool_result is not None and not _failed(t) and not _empty(t)
+
     def _recovered(i: int) -> bool:
         """A later step of the same tool came back with a usable result."""
         tool = tool_steps[i].tool_name
-        return any(
-            t.tool_name == tool and t.tool_result is not None and not _failed(t) and not _empty(t)
-            for t in tool_steps[i + 1 :]
-        )
+        return any(t.tool_name == tool and _usable(t) for t in tool_steps[i + 1 :])
+
+    def _worked_around(i: int) -> bool:
+        """A later step of a *different* tool came back with a usable result.
+
+        Measured on 290 real agent runs: 54 of 61 ``error_swallowed`` findings
+        were an agent whose tool failed, who reached for another tool, got what
+        it needed and answered correctly. Calling that a swallowed error is
+        wrong — nothing was hidden and the answer rests on real data. It is
+        still worth seeing, because the alternative route may have been worse,
+        so it is reported as a warning rather than silence.
+        """
+        tool = tool_steps[i].tool_name
+        return any(t.tool_name != tool and _usable(t) for t in tool_steps[i + 1 :])
 
     for i, s in enumerate(tool_steps):
         result = s.tool_result
         failed = _failed(s)
         if (failed or _empty(s)) and (acknowledged or _recovered(i)):
             continue
-        if failed:
+        if failed and _worked_around(i):
+            add("error_worked_around", "warning",
+                f"`{s.tool_name or 'tool'}` failed and the agent used another tool instead, "
+                "without saying so",
+                None, s.step_id)
+        elif failed:
             what = s.error or (result or "")[:80]
             add("error_swallowed", "error",
                 f"`{s.tool_name or 'tool'}` failed ({what}) but the final answer doesn't say so",
