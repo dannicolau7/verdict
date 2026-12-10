@@ -135,11 +135,15 @@ approves each one before it reaches the suite.
 verdict import traces.otlp.json             # OpenTelemetry OTLP/JSON (GenAI or OpenInference)
 verdict import runs.jsonl                   # LangSmith run export (format auto-detected)
 verdict import logs.jsonl --no-llm          # generic JSONL; rule-based drafts, no API calls
+verdict import ~/.claude/projects/repo/s.jsonl --no-llm   # a Claude Code session transcript
 verdict review evals/drafts.jsonl --suite evals/core.jsonl
 ```
 
 `verdict import` reads Verdict `AgentTrace` JSON, generic JSONL (`input`/`prompt`/
-`messages`, `output`/`response`, optional `tool_calls`), OTLP/JSON, or LangSmith runs.
+`messages`, `output`/`response`, optional `tool_calls`), OTLP/JSON, LangSmith runs, or a
+Claude Code session transcript — one trace per turn, which is real agent data most teams
+already have on disk. See [docs/claude_code_traces.md](docs/claude_code_traces.md),
+including what a transcript can't tell you and why imported traces shouldn't be committed.
 For each trace it drafts a case into `evals/drafts.jsonl` with status `pending`:
 the prompt, a proposed `expected_behavior`, category and severity, an
 `expected_trajectory` from the observed tool calls (only when those passed the
