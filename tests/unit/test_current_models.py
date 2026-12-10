@@ -64,7 +64,7 @@ def test_judge_reads_text_after_thinking_and_sends_no_sampling_params(api_key):
     p = TestPrompt(id="a", prompt="q", expected_behavior="e", category="correctness",
                    severity="low")
     r = ExecutionResult(prompt_id="a", response="r", latency_ms=1)
-    with patch.object(judge_mod.anthropic, "Anthropic", return_value=client):
+    with patch.object(judge_mod, "get_client", return_value=client):
         [j] = judge_mod.judge_results([p], [r], judge_models=["claude-sonnet-5-5"])
     assert j.passed and not j.metadata.get("judge_error")
     kwargs = client.messages.create.call_args.kwargs
@@ -80,7 +80,7 @@ def test_trace_judge_sends_no_sampling_params(api_key):
     client = _client_returning(_msg(_thinking(), _text(payload)))
     t = AgentTrace(agent_name="a", task="t", expected_behavior="e",
                    steps=[TraceStep(step_id=0, step_type="final_answer", llm_output="x")])
-    with patch.object(trace_judge.anthropic, "Anthropic", return_value=client):
+    with patch.object(trace_judge, "get_client", return_value=client):
         [j] = trace_judge.judge_traces([t], judge_models=["claude-sonnet-5-5"])
     assert j.overall_passed
     assert not SAMPLING & client.messages.create.call_args.kwargs.keys()

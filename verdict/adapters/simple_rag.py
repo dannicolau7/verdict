@@ -21,11 +21,10 @@ from __future__ import annotations
 
 import re
 
-import anthropic
-
 from verdict.adapters.base import TargetAdapter
 from verdict.config.settings import get_settings
 from verdict.llm import message_text
+from verdict.llm_client import get_client
 from verdict.models.schemas import ExecutionResult
 
 # ---------------------------------------------------------------------------
@@ -184,9 +183,7 @@ class SimpleRAGAdapter(TargetAdapter):
             f"DOCUMENTS:\n{context_block}"
         )
 
-        client = anthropic.Anthropic(
-            api_key=settings.anthropic_api_key.get_secret_value()
-        )
+        client = get_client()
         model_id = self._response_model or settings.default_executor_model
         message = client.messages.create(
             model=model_id,

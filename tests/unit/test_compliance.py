@@ -13,6 +13,7 @@ from pathlib import Path
 import pytest
 
 from verdict.compliance import generate_audit_artifact, generate_markdown_report, save_artifacts
+from verdict.compliance.artifacts import _build_provenance
 from verdict.compliance.evidence import (
     _bootstrap_from_flags,
     _confidence,
@@ -393,3 +394,48 @@ class TestSaveArtifacts:
         nested = tmp_path / "a" / "b" / "c"
         save_artifacts(artifact, nested, report.run_id)
         assert nested.is_dir()
+
+
+# ---------------------------------------------------------------------------
+# The audit artifact must not invent a price (review follow-up)
+# ---------------------------------------------------------------------------
+
+
+def _report_with_cost_breakdown(cost_breakdown: dict) -> EvalReport:
+    report = _minimal_report()
+    report.cost_breakdown = cost_breakdown
+    return report
+
+
+def test_audit_artifact_says_null_when_a_model_is_not_priced():
+    cb = {
+        "harness": {"input_tokens": 10, "output_tokens": 5, "estimated_cost_usd": 0.01, "cost_known": True},
+        "target": {"input_tokens": 7, "output_tokens": 3, "estimated_cost_usd": 0.0, "cost_known": False},
+        "total_cost_usd": None,
+        "unpriced_models": ["qwen3-8b"],
+    }
+    prov = _build_provenance(_report_with_cost_breakdown(cb))
+    assert prov["total_cost_usd"] is None
+    assert prov["unpriced_models"] == ["qwen3-8b"]
+    assert prov["total_tokens"] == 25
+
+
+def test_audit_markdown_names_the_unpriced_model_instead_of_a_figure():
+    cb = {
+        "harness": {"input_tokens": 1, "output_tokens": 1, "estimated_cost_usd": 0.0, "cost_known": False},
+        "target": {"input_tokens": 1, "output_tokens": 1, "estimated_cost_usd": 0.0, "cost_known": False},
+        "total_cost_usd": None,
+        "unpriced_models": ["qwen3-8b", "llama-3.3-70b"],
+    }
+    text = generate_markdown_report(generate_audit_artifact(_report_with_cost_breakdown(cb)))
+    assert "not priced (qwen3-8b, llama-3.3-70b)" in text
+    assert "$0.0000" not in text
+
+
+def test_audit_artifact_still_reports_a_known_cost():
+    cb = {
+        "harness": {"input_tokens": 2, "output_tokens": 2, "estimated_cost_usd": 0.02, "cost_known": True},
+        "target": {"input_tokens": 2, "output_tokens": 2, "estimated_cost_usd": 0.005, "cost_known": True},
+        "total_cost_usd": 0.025,
+    }
+    assert _build_provenance(_report_with_cost_breakdown(cb))["total_cost_usd"] == pytest.approx(0.025)

@@ -10,6 +10,7 @@ Two main functions:
 from __future__ import annotations
 
 import logging
+from typing import Any
 
 from verdict.costs.pricing import get_model_pricing
 from verdict.models.schemas import ExecutionResult
@@ -69,6 +70,7 @@ def compute_run_costs(
     target_output = 0
     target_cost = 0.0
     target_cost_known = True
+    unpriced_models: set[str] = set()
 
     for result in execution_results:
         if result.token_usage:
@@ -82,6 +84,7 @@ def compute_run_costs(
                 target_cost += c
             else:
                 target_cost_known = False
+                unpriced_models.add(result.model_used)
         else:
             target_cost_known = False
 
@@ -99,6 +102,8 @@ def compute_run_costs(
         cost = compute_cost(tokens, model) if model else None
         if cost is None:
             harness_cost_known = False
+            if model:
+                unpriced_models.add(model)
         else:
             harness_total_cost += cost
         harness_breakdown[agent] = {
@@ -107,23 +112,33 @@ def compute_run_costs(
             "estimated_cost_usd": cost if cost is not None else 0.0,
         }
 
-    harness_entry: dict = {
+    # When a model has no pricing entry (any open model), the entry keeps the
+    # cost it could compute and says so with cost_known=False. The number stays
+    # numeric so stored reports still validate; total_cost_usd below is None,
+    # which is what the gate, the guardrails and the PR comment read.
+    harness_entry: dict[str, Any] = {
         **harness_breakdown,
-        "estimated_cost_usd": round(harness_total_cost, 6) if harness_cost_known else None,
+        "estimated_cost_usd": round(harness_total_cost, 6),
+        "cost_known": harness_cost_known,
     }
 
-    target_entry: dict = {
+    target_entry: dict[str, Any] = {
         "input_tokens": target_input,
         "output_tokens": target_output,
-        "estimated_cost_usd": round(target_cost, 6) if target_cost_known else None,
+        "estimated_cost_usd": round(target_cost, 6),
+        "cost_known": target_cost_known,
     }
 
     total: float | None = None
     if harness_cost_known and target_cost_known:
         total = round(harness_total_cost + target_cost, 6)
-    elif target_cost_known:
-        total = round(target_cost, 6)
 
+    if unpriced_models:
+        logger.warning(
+            "No pricing data for model(s) %s — this run's cost is reported as "
+            "unknown, not as $0.00.",
+            ", ".join(sorted(unpriced_models)),
+        )
     if not target_cost_known:
         logger.warning(
             "Some target executions are missing token_usage or model_used — "
@@ -135,8 +150,11 @@ def compute_run_costs(
             "harness cost estimate is incomplete."
         )
 
-    return {
+    breakdown: dict[str, Any] = {
         "harness": harness_entry,
         "target": target_entry,
         "total_cost_usd": total,
     }
+    if unpriced_models:
+        breakdown["unpriced_models"] = sorted(unpriced_models)
+    return breakdown

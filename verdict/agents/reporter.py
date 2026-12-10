@@ -23,12 +23,11 @@ import uuid
 from pathlib import Path
 from typing import Any
 
-import anthropic
-
 from verdict.agents.prompts.reporter_prompt import REPORT_TEMPLATE, SYSTEM_PROMPT
-from verdict.config.settings import get_settings
+from verdict.config.settings import get_settings, require_anthropic_api_key
 from verdict.evals.scorecard import render_scorecard_section
 from verdict.llm import message_text
+from verdict.llm_client import LLMClient, get_client
 from verdict.models.schemas import EvalReport, Judgment, TestPrompt
 from verdict.reports.builder import build_eval_report
 
@@ -56,7 +55,7 @@ def create_reporter(model: str | None = None):  # -> crewai.Agent
     settings = get_settings()
     llm = ChatAnthropic(
         model=model or settings.default_reporter_model,
-        anthropic_api_key=settings.anthropic_api_key.get_secret_value(),
+        anthropic_api_key=require_anthropic_api_key(settings),
     )
     return Agent(
         role="Evaluation Report Writer",
@@ -170,7 +169,7 @@ def _verify_markdown_metrics(markdown: str, report: EvalReport) -> bool:
 
 
 def _call_reporter(
-    client: anthropic.Anthropic,
+    client: LLMClient,
     model: str,
     report: EvalReport,
     prompt_map: dict[str, TestPrompt],
@@ -326,7 +325,7 @@ def generate_report(
     # ------------------------------------------------------------------ #
     # Step 4: LLM prose generation                                        #
     # ------------------------------------------------------------------ #
-    client = anthropic.Anthropic(api_key=settings.anthropic_api_key.get_secret_value())
+    client = get_client()
     markdown = _call_reporter(client, resolved_model, report, prompt_map)
 
     # ------------------------------------------------------------------ #

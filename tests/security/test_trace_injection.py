@@ -150,8 +150,7 @@ class TestResponseSanitisation:
         mock_client.messages.create.return_value = mock_msg
 
         with (
-            patch("verdict.agents.trace_judge.anthropic.Anthropic",
-                  return_value=mock_client),
+            patch("verdict.agents.trace_judge.get_client", return_value=mock_client),
             patch("verdict.agents.trace_judge.get_settings") as ms,
         ):
             ms.return_value.default_judge_model = "claude-sonnet-4-6"

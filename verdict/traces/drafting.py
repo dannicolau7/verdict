@@ -138,12 +138,10 @@ def _parse_json_object(text: str) -> dict[str, Any]:
 
 
 def llm_drafter(model: str) -> Drafter:
-    """Draft with a Claude model. Network call; used by `verdict import` unless --no-llm."""
-    import anthropic
+    """Draft with the configured model. Network call; used by `verdict import` unless --no-llm."""
+    from verdict.llm_client import get_client
 
-    from verdict.config.settings import get_settings
-
-    client = anthropic.Anthropic(api_key=get_settings().anthropic_api_key.get_secret_value())
+    client = get_client()
 
     def draft(trace: AgentTrace, traj: TrajectoryResult) -> dict[str, Any]:
         msg = client.messages.create(

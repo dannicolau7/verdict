@@ -23,7 +23,7 @@ from __future__ import annotations
 import anthropic
 
 from verdict.adapters.base import TargetAdapter
-from verdict.config.settings import get_settings
+from verdict.config.settings import get_settings, require_anthropic_api_key
 from verdict.llm import message_text
 from verdict.models.schemas import ExecutionResult
 
@@ -50,9 +50,7 @@ class AnthropicLLMAdapter(TargetAdapter):
         self._model = model or settings.default_executor_model
         self._max_tokens = max_tokens
         self._system = system
-        self._client = anthropic.Anthropic(
-            api_key=settings.anthropic_api_key.get_secret_value()
-        )
+        self._client = anthropic.Anthropic(api_key=require_anthropic_api_key(settings))
 
     @property
     def name(self) -> str:

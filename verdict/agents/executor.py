@@ -38,12 +38,12 @@ def create_executor(model: str | None = None):  # -> crewai.Agent
     from crewai import Agent
     from langchain_anthropic import ChatAnthropic
 
-    from verdict.config.settings import get_settings
+    from verdict.config.settings import get_settings, require_anthropic_api_key
 
     settings = get_settings()
     llm = ChatAnthropic(
         model=model or settings.default_executor_model,
-        anthropic_api_key=settings.anthropic_api_key.get_secret_value(),
+        anthropic_api_key=require_anthropic_api_key(settings),
     )
     return Agent(
         role="Test Execution Coordinator",
