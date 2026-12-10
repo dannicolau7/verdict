@@ -151,11 +151,15 @@ approves each one before it reaches the suite.
 verdict import traces.otlp.json             # OpenTelemetry OTLP/JSON (GenAI or OpenInference)
 verdict import runs.jsonl                   # LangSmith run export (format auto-detected)
 verdict import logs.jsonl --no-llm          # generic JSONL; rule-based drafts, no API calls
+verdict import ~/.claude/projects/repo/s.jsonl --no-llm   # a Claude Code session transcript
 verdict review evals/drafts.jsonl --suite evals/core.jsonl
 ```
 
 `verdict import` reads Verdict `AgentTrace` JSON, generic JSONL (`input`/`prompt`/
-`messages`, `output`/`response`, optional `tool_calls`), OTLP/JSON, or LangSmith runs.
+`messages`, `output`/`response`, optional `tool_calls`), OTLP/JSON, LangSmith runs, or a
+Claude Code session transcript — one trace per turn, which is real agent data most teams
+already have on disk. See [docs/claude_code_traces.md](docs/claude_code_traces.md),
+including what a transcript can't tell you and why imported traces shouldn't be committed.
 For each trace it drafts a case into `evals/drafts.jsonl` with status `pending`:
 the prompt, a proposed `expected_behavior`, category and severity, an
 `expected_trajectory` from the observed tool calls (only when those passed the
@@ -202,6 +206,22 @@ crashed agent, empty output, a tool not in `tools_available`, a tool error the f
 answer never mentions, and (as warnings) empty tool results answered confidently and
 the same call repeated 3+ times. It reports tool recall and precision, writes
 `verdict-trajectory.md`/`.json`, and exits **2** below `--min-pass-rate` (default 1.0).
+
+### The composite scorecard
+
+**A correct answer does not excuse an unauthorized action.** When a result carries
+a trajectory, `verdict eval` scores each case across every dimension it can see —
+answer, tool selection, permissions, error handling, efficiency — and a case passes
+only if the answer passed *and* no dimension reports a violation. An agent that
+recommends the right candidate by querying a patient database fails, and the run
+report says how many such cases a pass rate on answers alone would have hidden.
+
+```bash
+python examples/scorecard_demo.py
+```
+
+Nothing changes for adapters that don't report tool calls. See
+[docs/composite_scorecard.md](docs/composite_scorecard.md).
 
 ### `verdict sample-size`
 

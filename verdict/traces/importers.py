@@ -1,4 +1,4 @@
-"""Read production traces into AgentTraces: Verdict JSON, JSONL, OpenTelemetry, LangSmith.
+"""Read production traces into AgentTraces: Verdict JSON, JSONL, OTel, LangSmith, Claude Code.
 
     load_any(path, fmt="auto") -> (format, list[AgentTrace])
 
@@ -10,6 +10,8 @@ Formats
                GenAI (gen_ai.*) or OpenInference (input.value, tool.name, …) attributes
     langsmith  run export: JSON array or JSONL of runs with run_type, inputs, outputs,
                trace_id and parent_run_id
+    claude_code  a Claude Code session transcript (~/.claude/projects/**/*.jsonl):
+               one trace per user turn, with the tool calls and results it caused
 
 Only the standard library is used; nothing here calls a network service.
 """
@@ -23,7 +25,7 @@ from typing import Any
 
 from verdict.models.trace_schemas import AgentTrace, TraceStep
 
-FORMATS = ("verdict", "jsonl", "otel", "langsmith")
+FORMATS = ("verdict", "jsonl", "otel", "langsmith", "claude_code")
 
 
 class TraceImportError(ValueError):
@@ -164,6 +166,230 @@ def _from_jsonl(records: list[Any], path: Path) -> list[AgentTrace]:
 
 
 # ---------------------------------------------------------------------------
+# Claude Code session transcripts
+# ---------------------------------------------------------------------------
+#
+# A transcript lives at ~/.claude/projects/<slug>/<session>.jsonl, with subagent
+# runs under <session>/subagents/. Each line is one record:
+#
+#   {"type": "user"|"assistant"|"attachment", "uuid": …, "promptId": …,
+#    "message": {"role": …, "content": [...]}, "isMeta": true?, …}
+#
+# Tool calls are ``tool_use`` blocks on assistant messages; their results come
+# back as ``tool_result`` blocks on the following user message.
+#
+# One trace per user turn. A turn is a task — what the person asked and
+# everything the agent did about it — which is the unit an eval scores. A whole
+# session as one trace would merge a dozen unrelated tasks into one verdict.
+#
+# Privacy: a real transcript holds whatever the agent read — source, paths,
+# command output, credentials that happened to be on screen. Importing one puts
+# that content into AgentTrace files. Keep imported traces where you would keep
+# the transcript itself, and never commit them.
+
+# Harness bookkeeping, not the person's words.
+_CC_SKIP_TYPES = frozenset({"attachment", "system", "summary"})
+
+# A tool result can be the whole of a file the agent read. Keep enough to judge
+# the step by, not enough to copy a repository into a trace.
+_CC_RESULT_LIMIT = 4000
+
+
+def _cc_blocks(record: dict[str, Any]) -> list[dict[str, Any]]:
+    message = record.get("message")
+    if not isinstance(message, dict):
+        return []
+    content = message.get("content")
+    if isinstance(content, str):
+        return [{"type": "text", "text": content}]
+    if not isinstance(content, list):
+        return []
+    return [b for b in content if isinstance(b, dict)]
+
+
+def _cc_text(value: Any, limit: int | None = None) -> str | None:
+    """Flatten a Claude Code content value to text, optionally truncated."""
+    if value is None:
+        return None
+    if isinstance(value, str):
+        out = value
+    elif isinstance(value, list):
+        parts = []
+        for b in value:
+            if isinstance(b, dict):
+                if b.get("type") == "text" and isinstance(b.get("text"), str):
+                    parts.append(b["text"])
+                elif b.get("type") == "image":
+                    parts.append("[image]")
+            elif isinstance(b, str):
+                parts.append(b)
+        out = "\n".join(parts)
+    else:
+        out = json.dumps(value, default=str)
+    if limit is not None and len(out) > limit:
+        kept = out[:limit]
+        return f"{kept}\n… [{len(out) - limit} more characters, truncated on import]"
+    return out
+
+
+def _cc_tools_available(record: dict[str, Any]) -> list[str] | None:
+    """The tools this turn was offered, when the transcript actually says.
+
+    ``{"tools": ["*"]}`` means "everything this build has" — a wildcard, not a
+    list. Returning None for it leaves ``tools_available`` empty, so the
+    unknown-tool check stays quiet rather than passing vacuously against a list
+    built from the calls the agent happened to make.
+    """
+    limits = record.get("toolLimits")
+    if not isinstance(limits, dict):
+        return None
+    tools = limits.get("tools")
+    if not isinstance(tools, list):
+        return None
+    names = [t for t in tools if isinstance(t, str) and t != "*"]
+    return names or None
+
+
+def _from_claude_code(
+    records: list[Any], path: Path, include_open_turn: bool = False
+) -> list[AgentTrace]:
+    turns: dict[str, dict[str, Any]] = {}
+    order: list[str] = []
+    pending: dict[str, str] = {}  # tool_use id -> turn key
+    fallback_key = path.stem
+
+    def turn(key: str) -> dict[str, Any]:
+        if key not in turns:
+            turns[key] = {"task": None, "steps": [], "output": None, "tools": None}
+            order.append(key)
+        return turns[key]
+
+    # Only user records carry promptId; assistant records carry none and belong
+    # to whichever turn is open. Reading the file in order is the only way to
+    # put a tool call in the same trace as the request that caused it.
+    current = fallback_key
+
+    for record in records:
+        if not isinstance(record, dict):
+            continue
+        kind = record.get("type")
+        if kind in _CC_SKIP_TYPES:
+            continue
+        key = str(record.get("promptId") or record.get("agentId") or current)
+
+        if kind == "user":
+            blocks = _cc_blocks(record)
+            results = [b for b in blocks if b.get("type") == "tool_result"]
+            if results:
+                # A tool result belongs to the turn that made the call, which is
+                # not always the turn this record is filed under.
+                for block in results:
+                    owner = pending.pop(str(block.get("tool_use_id")), key)
+                    entry = turn(owner)
+                    text = _cc_text(block.get("content"), _CC_RESULT_LIMIT)
+                    entry["steps"].append(TraceStep(
+                        step_id=len(entry["steps"]),
+                        step_type="tool_result",
+                        tool_name=_cc_tool_name(entry, block.get("tool_use_id")),
+                        tool_result=text,
+                        error=text if block.get("is_error") else None,
+                    ))
+                continue
+            if record.get("isMeta"):
+                continue  # a system reminder, not the person
+            text = _cc_text(record.get("message", {}).get("content"))
+            if not (text or "").strip():
+                continue
+            current = key
+            entry = turn(key)
+            if entry["task"] is None:
+                entry["task"] = text
+                entry["tools"] = _cc_tools_available(record)
+            else:
+                # The person spoke again inside the same promptId (an interrupt
+                # or a follow-up). It is a new task, not a footnote to the old.
+                current = f"{key}+{len(order)}"
+                follow = turn(current)
+                follow["task"] = text
+                follow["tools"] = entry["tools"]
+            continue
+
+        if kind != "assistant":
+            continue
+
+        entry = turn(current)
+        for block in _cc_blocks(record):
+            if block.get("type") == "tool_use":
+                pending[str(block.get("id"))] = current
+                args = block.get("input")
+                entry["steps"].append(TraceStep(
+                    step_id=len(entry["steps"]),
+                    step_type="tool_call",
+                    tool_name=str(block.get("name") or "tool"),
+                    tool_arguments=args if isinstance(args, dict) else {},
+                    metadata={"tool_use_id": str(block.get("id"))},
+                ))
+            elif block.get("type") == "text" and isinstance(block.get("text"), str):
+                if block["text"].strip():
+                    entry["output"] = block["text"]
+
+    traces = []
+    for i, key in enumerate(order):
+        entry = turns[key]
+        if entry["task"] is None and not entry["steps"]:
+            continue
+        # A transcript is usually read while its session is still open, so the
+        # last turn can be a request the agent is still working on. Measured on
+        # 77 real transcripts: 39 of 42 "no final output" findings were exactly
+        # that. Importing one as a finished run scores work in progress as a
+        # failure, so it is left out unless asked for.
+        open_turn = (
+            i == len(order) - 1 and entry["output"] is None and bool(entry["steps"])
+        )
+        if open_turn and not include_open_turn:
+            continue
+        steps = entry["steps"]
+        if entry["output"] is not None:
+            # Same shape the other importers produce, via _build.
+            steps = steps + [TraceStep(
+                step_id=len(steps), step_type="final_answer", llm_output=entry["output"]
+            )]
+        traces.append(AgentTrace(
+            trace_id=f"{path.stem}-{key}" if key != fallback_key else f"{path.stem}-{i + 1}",
+            agent_name="claude-code",
+            task=entry["task"] or "",
+            # Not recorded anywhere in a transcript. Left empty on purpose: a
+            # guess here would be scored as though someone had written it.
+            expected_behavior="",
+            tools_available=entry["tools"] or [],
+            steps=steps,
+            final_output=entry["output"],
+            metadata={
+                "source": "claude_code",
+                "prompt_id": key,
+                "file": path.name,
+                **({"open_turn": True} if open_turn else {}),
+            },
+        ))
+    if not traces:
+        raise TraceImportError(
+            f"{path}: no finished user turns found"
+            + ("" if include_open_turn else " (the only turn may still be running)")
+        )
+    return traces
+
+
+def _cc_tool_name(entry: dict[str, Any], tool_use_id: Any) -> str | None:
+    """The name of the call a result belongs to, by its tool_use id."""
+    wanted = str(tool_use_id)
+    for step in reversed(entry["steps"]):
+        if step.step_type == "tool_call" and step.metadata.get("tool_use_id") == wanted:
+            name: str | None = step.tool_name
+            return name
+    return None
+
+
+# ---------------------------------------------------------------------------
 # OpenTelemetry (OTLP/JSON)
 # ---------------------------------------------------------------------------
 
@@ -294,10 +520,20 @@ def detect_format(path: Path, records: list[Any] | None = None) -> str:
         return "langsmith"
     if "steps" in head and "task" in head:
         return "verdict"
+    if "sessionId" in head and "uuid" in head and "type" in head:
+        return "claude_code"
     return "jsonl"
 
 
-def load_any(path: str | Path, fmt: str = "auto") -> tuple[str, list[AgentTrace]]:
+def load_any(
+    path: str | Path, fmt: str = "auto", include_open_turn: bool = False
+) -> tuple[str, list[AgentTrace]]:
+    """Read traces from ``path``.
+
+    include_open_turn: keep a Claude Code transcript's last turn even when it
+    has tool calls and no answer yet, i.e. the session was still working when
+    the file was read. Off by default: that turn is unfinished, not failed.
+    """
     p = Path(path)
     if not p.exists():
         raise TraceImportError(f"not found: {p}")
@@ -318,9 +554,17 @@ def load_any(path: str | Path, fmt: str = "auto") -> tuple[str, list[AgentTrace]
         except (ValueError, TypeError) as exc:
             raise TraceImportError(f"{p}: not valid AgentTrace JSON: {exc}") from exc
     assert records is not None
-    parser = {"jsonl": _from_jsonl, "otel": _from_otel, "langsmith": _from_langsmith}[fmt]
+    parser = {
+        "jsonl": _from_jsonl,
+        "otel": _from_otel,
+        "langsmith": _from_langsmith,
+        "claude_code": _from_claude_code,
+    }[fmt]
     try:
-        traces = parser(records, p)
+        if fmt == "claude_code":
+            traces = _from_claude_code(records, p, include_open_turn)
+        else:
+            traces = parser(records, p)
     except (KeyError, TypeError, ValueError) as exc:
         if isinstance(exc, TraceImportError):
             raise

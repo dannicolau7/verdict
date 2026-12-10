@@ -18,6 +18,7 @@ from __future__ import annotations
 from collections import defaultdict
 from typing import Any
 
+from verdict.evals.scorecard import summarize_scorecards
 from verdict.models.schemas import EvalReport, Judgment, TestPrompt
 
 
@@ -132,6 +133,16 @@ def build_eval_report(
         total_latency_ms = sum(r.latency_ms for r in exec_results)
 
     # ------------------------------------------------------------------ #
+    # Composite scorecard (v0.8.0)                                         #
+    # ------------------------------------------------------------------ #
+    # Kept in metadata rather than as a column: it is a view over the
+    # judgments, which already carry the per-case cards.
+    run_metadata = dict(metadata or {})
+    scorecard_summary = summarize_scorecards(judgments)
+    if scorecard_summary["cases_with_scorecard"]:
+        run_metadata["scorecard"] = scorecard_summary
+
+    # ------------------------------------------------------------------ #
     # Assemble report                                                      #
     # ------------------------------------------------------------------ #
     return EvalReport(
@@ -146,5 +157,5 @@ def build_eval_report(
         category_breakdown=category_breakdown,
         judgments=judgments,
         total_latency_ms=total_latency_ms,
-        metadata=metadata or {},
+        metadata=run_metadata,
     )
