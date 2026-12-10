@@ -25,6 +25,7 @@ from typing import Any
 
 from verdict.agents.prompts.reporter_prompt import REPORT_TEMPLATE, SYSTEM_PROMPT
 from verdict.config.settings import get_settings, require_anthropic_api_key
+from verdict.evals.scorecard import render_scorecard_section
 from verdict.llm import message_text
 from verdict.llm_client import LLMClient, get_client
 from verdict.models.schemas import EvalReport, Judgment, TestPrompt
@@ -243,8 +244,9 @@ def generate_report(
         3. Call Reporter LLM to write the markdown narrative.
         4. Verify percentages in the markdown match the EvalReport.
            If they don't, regenerate once with explicit numbers.
-        5. Save {run_id}.md.
-        6. Return (json_path, md_path).
+        5. Append the deterministic scorecard section.
+        6. Save {run_id}.md.
+        7. Return (json_path, md_path).
 
     Args:
         judgments:      All Judgment objects for this run.
@@ -344,7 +346,17 @@ def generate_report(
             )
 
     # ------------------------------------------------------------------ #
-    # Step 6: Save markdown                                               #
+    # Step 6: Append the composite scorecard (deterministic, not LLM)     #
+    # ------------------------------------------------------------------ #
+    # Appended after metric verification so the LLM never paraphrases these
+    # figures: a case that passed on its answer and failed on how the agent
+    # got there is exactly the claim that must not drift in retelling.
+    scorecard_section = render_scorecard_section(judgments)
+    if scorecard_section:
+        markdown = f"{markdown.rstrip()}\n\n{scorecard_section}\n"
+
+    # ------------------------------------------------------------------ #
+    # Step 7: Save markdown                                               #
     # ------------------------------------------------------------------ #
     md_path = resolved_output_dir / f"{resolved_run_id}.md"
     md_path.write_text(markdown, encoding="utf-8")
