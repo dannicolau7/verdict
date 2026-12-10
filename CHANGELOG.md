@@ -9,6 +9,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`verdict migrate`** — the model-migration report. One suite, built or loaded
+  once, runs against **two** models (`--from-model` / `--to-model`), every case
+  `--trials` times, judged by the same judge, and ends in one of three
+  conclusions: safe to move, move with named caveats, do not move. Supports
+  Claude → open model, open → open, and your own adapter whose constructor takes
+  `model` (`--target file.py:Class`); both sides go through `TargetAdapter`, so
+  caching, concurrency and timeouts apply.
+  Every case is classified as unchanged pass, unchanged fail, regression,
+  improvement or **flaky** — a case that passed 2 of 3 trials on both models is
+  flaky, not a regression. The headline pass rate counts cases, not trials (one
+  outcome per case, the majority of its trials), with a Wilson 95% interval per
+  model, Fisher's exact or a seeded bootstrap for the difference, and
+  `min_detectable_drop` to say when "no significant difference" means "too few
+  cases to tell". The verdict rule and the reasoning behind each threshold are in
+  `docs/model_migration.md`; `--max-pass-rate-drop`, `--significance` and
+  `--block-on-severity` change them.
+  Writes a client-facing `verdict-migrate.md` — verdict and one-line reason, pass
+  rates with intervals, what got worse with the prompt and both models' answers,
+  what got better, the flaky cases named as flaky, the cost comparison, and last
+  what the test could not cover — plus `verdict-migrate.json` (a new
+  `MigrationReport` model; existing reports are untouched). Exits 2 on "do not
+  move". Cost is reported but deliberately not part of the verdict: an unpriced
+  model gives "the cost difference is not known", never an implied saving.
+  `python examples/model_migration_demo.py` runs the whole thing against two
+  stubbed endpoints with no network and no API key.
+
 - **Open models.** Verdict now works with any OpenAI-compatible endpoint — vLLM,
   Ollama, llama.cpp, or a hosted provider — as the system under test *and* as the
   judge. `MODEL_BACKEND=openai` with `OPENAI_BASE_URL` (and `OPENAI_API_KEY` where
@@ -34,6 +60,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **`AnthropicLLMAdapter` reports its token split.** It already reported a total;
+  it now also sets `token_usage` (input/output) and `model_used`, which is what
+  lets a report price a Claude run. A total alone cannot be priced.
 - **`ANTHROPIC_API_KEY` is optional.** It is required only where Anthropic is
   actually called, and the error then names the variable. A missing key no longer
   crashes commands that never call a model (`verdict flakiness`, `compliance`,

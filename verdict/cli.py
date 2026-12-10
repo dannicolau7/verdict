@@ -3,6 +3,7 @@
 Commands:
     verdict eval        Run a full evaluation against a target adapter.
     verdict diff        Did this change make my agent worse? (--base/--head git refs)
+    verdict migrate     Same agent, two models: what got worse, better, and what it costs
     verdict calibrate   How well does the judge agree with human labels?
     verdict skills      Did a skill stop working? (SKILL.md golden suites vs baseline)
     verdict sample-size How many runs does verdict diff need to catch a regression?
@@ -442,6 +443,205 @@ def _git_diff(
             console.print(f"  [red]✗[/red] {check.detail}")
         sys.exit(2)
     console.print("[bold green]✓ Gate passed.[/bold green]")
+
+
+# ---------------------------------------------------------------------------
+# verdict migrate
+# ---------------------------------------------------------------------------
+
+
+@main.command("migrate")
+@click.option("--from-model", required=True, help="The model the agent runs on today.")
+@click.option("--to-model", required=True, help="The model you want to move it to.")
+@click.option(
+    "--target",
+    default=None,
+    help=(
+        "Your own adapter: 'path/to/file.py:ClassName'. It is built once per side as "
+        "ClassName(model=…), so its constructor must take a `model` keyword. Omit it to "
+        "let Verdict pick: a 'claude-*' id uses the Anthropic API, anything else an "
+        "OpenAI-compatible endpoint."
+    ),
+)
+@click.option("--from-base-url", default=None, help="Endpoint for the old model, if it is an open model.")
+@click.option("--to-base-url", default=None, help="Endpoint for the new model, if it is an open model.")
+@click.option("--suite", "suite_path", type=click.Path(), default=None,
+              help="Suite JSONL, run unchanged on both models. Without it a suite is generated once.")
+@click.option("--num-per-category", type=int, default=None,
+              help="Generate this many cases per category instead of loading a suite [default: 5].")
+@click.option("--categories", multiple=True, help="Limit generation to these categories (repeatable).")
+@click.option("--trials", type=int, default=3, show_default=True,
+              help="Runs of every case per model. 1 cannot tell a regression from a flaky case.")
+@click.option("--judge-model", default=None, help="Judge model, the same for both sides [default: settings].")
+@click.option("--max-pass-rate-drop", type=float, default=0.05, show_default=True,
+              help="A drop of at least this much, if significant, blocks the move.")
+@click.option("--significance", type=float, default=0.05, show_default=True, help="p below this is significant.")
+@click.option(
+    "--block-on-severity",
+    type=click.Choice(["critical", "high", "medium", "low", "none"]),
+    default="high",
+    show_default=True,
+    help="One regressed case at or above this severity blocks the move on its own.",
+)
+@click.option("--stats", "stats_method", type=click.Choice(["fisher", "bootstrap"]), default="fisher",
+              show_default=True, help="Significance test for the pass-rate difference.")
+@click.option("--seed", type=int, default=0, show_default=True, help="Bootstrap seed (deterministic).")
+@click.option("--output-dir", "-o", type=click.Path(), default="reports", show_default=True,
+              help="Where verdict-migrate.md and verdict-migrate.json are written.")
+@click.option("--cache-mode", type=click.Choice(["off", "record", "replay", "update"]), default="off",
+              show_default=True, help="Response caching mode for both sides.")
+@click.option("--cache-dir", type=click.Path(), default=".verdict_cache", show_default=True)
+def migrate_cmd(
+    from_model: str,
+    to_model: str,
+    target: str | None,
+    from_base_url: str | None,
+    to_base_url: str | None,
+    suite_path: str | None,
+    num_per_category: int | None,
+    categories: tuple[str, ...],
+    trials: int,
+    judge_model: str | None,
+    max_pass_rate_drop: float,
+    significance: float,
+    block_on_severity: str,
+    stats_method: str,
+    seed: int,
+    output_dir: str,
+    cache_mode: str,
+    cache_dir: str,
+) -> None:
+    """Move an agent from one model to another, and show what it cost you.
+
+    \b
+    The same suite runs against both models, every case `--trials` times, judged by
+    one judge. The report says safe to move, move with caveats, or do not move, and
+    shows the cases that got worse with both models' answers side by side.
+
+    \b
+    Claude to an open model:
+        verdict migrate --from-model claude-sonnet-5-5 \\
+                        --to-model qwen3-32b --to-base-url http://gpu:8000/v1 \\
+                        --suite evals/core.jsonl --trials 3
+    \b
+    One open model to another:
+        verdict migrate --from-model llama-3.3-70b --from-base-url http://a:8000/v1 \\
+                        --to-model qwen3-32b --to-base-url http://b:8000/v1 --suite evals/core.jsonl
+    \b
+    Your own agent, with the model as a constructor argument:
+        verdict migrate --target agent.py:SupportAgent \\
+                        --from-model claude-sonnet-5-5 --to-model qwen3-32b --suite evals/core.jsonl
+
+    \b
+    Supported: any model Verdict can reach — the Anthropic API, or any endpoint that
+    speaks OpenAI chat-completions (vLLM, Ollama, a hosted provider) — and your own
+    adapter when it takes `model` (and `base_url`) as constructor arguments.
+    Not supported: an adapter that reads its model from the environment only, a
+    different prompt or scaffold per model (each model sees the suite unchanged), and
+    tool-use parity beyond the trajectory checks a suite case asks for.
+    Exits 2 when the verdict is "do not move".
+    """
+    from verdict.caching.cache import CacheMode as CM
+    from verdict.migration.analysis import MigrationThresholds
+    from verdict.migration.report import render_migration_json, render_migration_markdown
+    from verdict.migration.runner import MigrationError, run_migration
+
+    if trials < 1:
+        raise click.UsageError("--trials must be >= 1.")
+    if suite_path and num_per_category is not None:
+        raise click.UsageError("--suite and --num-per-category are mutually exclusive.")
+    if not 0.0 <= max_pass_rate_drop <= 1.0:
+        raise click.UsageError("--max-pass-rate-drop must be between 0.0 and 1.0.")
+    if not 0.0 < significance <= 1.0:
+        raise click.UsageError("--significance must be greater than 0 and at most 1.")
+    if from_model == to_model and from_base_url == to_base_url:
+        raise click.UsageError(
+            "--from-model and --to-model are the same model on the same endpoint; "
+            "there is nothing to compare."
+        )
+
+    thresholds = MigrationThresholds(
+        max_pass_rate_drop=max_pass_rate_drop,
+        significance=significance,
+        block_on_severity=block_on_severity,  # type: ignore[arg-type]
+    )
+
+    console.rule("[bold blue]Verdict Migrate")
+    console.print(f"  From:   [cyan]{from_model}[/cyan]")
+    console.print(f"  To:     [cyan]{to_model}[/cyan]")
+    console.print(f"  Suite:  {suite_path or f'generated, {num_per_category or 5} per category'}")
+    console.print(f"  Trials: {trials} per case per model")
+
+    try:
+        report = run_migration(
+            from_model=from_model,
+            to_model=to_model,
+            target=target,
+            from_base_url=from_base_url,
+            to_base_url=to_base_url,
+            suite_path=suite_path,
+            num_per_category=num_per_category if num_per_category is not None else 5,
+            categories=list(categories) or None,
+            trials=trials,
+            judge_model=judge_model,
+            thresholds=thresholds,
+            stats_method=stats_method,  # type: ignore[arg-type]
+            seed=seed,
+            cache_mode=CM(cache_mode),
+            cache_dir=cache_dir,
+            on_progress=lambda msg: console.print(f"  {msg}"),
+        )
+    except MigrationError as exc:
+        raise click.ClickException(str(exc)) from exc
+
+    out = Path(output_dir)
+    out.mkdir(parents=True, exist_ok=True)
+    md_path, json_path = out / "verdict-migrate.md", out / "verdict-migrate.json"
+    md_path.write_text(render_migration_markdown(report), encoding="utf-8")
+    json_path.write_text(render_migration_json(report), encoding="utf-8")
+
+    table = Table(show_header=True)
+    for col in ("", from_model, to_model):
+        table.add_column(col)
+    f, t = report.from_side, report.to_side
+    table.add_row(
+        "Pass rate (95% CI)",
+        f"{f.pass_rate:.0%} ({f.ci_low:.0%}–{f.ci_high:.0%})",
+        f"{t.pass_rate:.0%} ({t.ci_low:.0%}–{t.ci_high:.0%})",
+    )
+    table.add_row(
+        "Cases passed",
+        f"{f.cases_passed}/{f.n_cases}",
+        f"{t.cases_passed}/{t.n_cases}",
+    )
+    table.add_row("Flaky cases", str(f.flaky_cases), str(t.flaky_cases))
+    cost = report.cost
+    if cost is not None:
+        table.add_row(
+            "Cost, this run",
+            "not known" if cost.from_side.cost_usd is None else f"${cost.from_side.cost_usd:.4f}",
+            "not known" if cost.to_side.cost_usd is None else f"${cost.to_side.cost_usd:.4f}",
+        )
+    console.print(table)
+    console.print(
+        f"  Cases: {len(report.regressions)} regressed, {len(report.improvements)} improved, "
+        f"{len(report.flaky)} flaky, {report.unchanged} unchanged"
+    )
+    console.print(f"  [green]✓[/green] Report:  {md_path}")
+    console.print(f"  [green]✓[/green] JSON:    {json_path}")
+
+    style = {
+        "safe_to_move": ("bold green", "✓ Safe to move"),
+        "move_with_caveats": ("bold yellow", "⚠ Move with caveats"),
+        "do_not_move": ("bold red", "✗ Do not move"),
+    }[report.verdict.decision]
+    console.print(f"\n[{style[0]}]{style[1]}[/{style[0]}] — {report.verdict.reason}.")
+    for blocker in report.verdict.blockers:
+        console.print(f"  [red]✗[/red] {blocker}")
+    for caveat in report.verdict.caveats:
+        console.print(f"  [yellow]⚠[/yellow] {caveat}")
+    if report.verdict.decision == "do_not_move":
+        sys.exit(2)
 
 
 # ---------------------------------------------------------------------------
