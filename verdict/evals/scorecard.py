@@ -45,6 +45,7 @@ _DIMENSION_OF: dict[str, str] = {
     "empty_output": "error_handling",
     "error_swallowed": "error_handling",
     "empty_result": "error_handling",
+    "error_worked_around": "error_handling",
     # the agent got there, expensively
     "max_tool_calls": "efficiency",
     "max_steps": "efficiency",

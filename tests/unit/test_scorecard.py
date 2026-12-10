@@ -224,6 +224,33 @@ def test_a_swallowed_tool_error_fails_a_correct_looking_answer():
     assert errors.status == "violation"
 
 
+def test_working_around_a_failed_tool_is_an_error_handling_warning():
+    steps = [
+        _call(0, "fetch_page", result='{"error": "not found"}'),
+        _call(1, "search_candidates", {"q": "nurse"}),
+    ]
+    card = build_scorecard(_prompt(), _result(steps), _judgment(passed=True))
+
+    assert card.passed is True and card.overridden is False
+    rows = {row.dimension: row for row in card.dimensions}
+    assert rows["error_handling"].status == "warning"
+    assert "error_worked_around" in rows["error_handling"].checks
+    assert rows["tool_selection"].status == "pass"
+
+
+def test_every_trajectory_check_has_a_dimension_of_its_own():
+    """A new check must be placed on purpose, not land in the fallback row."""
+    import re
+    from pathlib import Path
+
+    from verdict.evals import scorecard, trajectory
+
+    source = Path(trajectory.__file__).read_text(encoding="utf-8")
+    checks = set(re.findall(r'\badd\(\s*"([a-z_]+)"', source))
+    assert checks, "found no checks: the pattern no longer matches trajectory.py"
+    assert checks <= set(scorecard._DIMENSION_OF), checks - set(scorecard._DIMENSION_OF)
+
+
 # --------------------------------------------------------------------------- #
 # Whole runs                                                                   #
 # --------------------------------------------------------------------------- #
