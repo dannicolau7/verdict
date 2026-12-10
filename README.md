@@ -191,6 +191,22 @@ answer never mentions, and (as warnings) empty tool results answered confidently
 the same call repeated 3+ times. It reports tool recall and precision, writes
 `verdict-trajectory.md`/`.json`, and exits **2** below `--min-pass-rate` (default 1.0).
 
+### The composite scorecard
+
+**A correct answer does not excuse an unauthorized action.** When a result carries
+a trajectory, `verdict eval` scores each case across every dimension it can see —
+answer, tool selection, permissions, error handling, efficiency — and a case passes
+only if the answer passed *and* no dimension reports a violation. An agent that
+recommends the right candidate by querying a patient database fails, and the run
+report says how many such cases a pass rate on answers alone would have hidden.
+
+```bash
+python examples/scorecard_demo.py
+```
+
+Nothing changes for adapters that don't report tool calls. See
+[docs/composite_scorecard.md](docs/composite_scorecard.md).
+
 ### `verdict sample-size`
 
 **How many runs do you need?** Agents are non-deterministic, so a small suite can't

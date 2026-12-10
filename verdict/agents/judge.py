@@ -265,6 +265,11 @@ def judge_results(
 
     judgments: list[Judgment] = []
 
+    # Folded in at the end: the composite scorecard needs every judgment and
+    # its result together, and a case that passed on the answer can still fail
+    # on how the agent got there.
+    from verdict.evals.scorecard import apply_scorecards
+
     for result in results:
         test_prompt = prompt_map.get(result.prompt_id)
         if test_prompt is None:
@@ -381,4 +386,4 @@ def judge_results(
                     _make_error_judgment(result.prompt_id, resolved_models[0], str(exc))
                 )
 
-    return judgments
+    return apply_scorecards(prompts, results, judgments)
