@@ -33,12 +33,12 @@ export function downloadReportMarkdown(report: EvalReport): void {
   }
 
   const lines: string[] = [
-    `# Verdict Evaluation Report`,
+    `# Grafton Evals — Evaluation Report`,
     ``,
     `**Run ID:** \`${report.run_id}\`  `,
     `**Target:** ${report.target_system}  `,
     `**Date:** ${ts}  `,
-    ...(report.verdict_version ? [`**Verdict version:** ${report.verdict_version}  `] : []),
+    ...(report.verdict_version ? [`**verdict-eval version:** ${report.verdict_version}  `] : []),
     ``,
     `## Summary`,
     ``,

@@ -8,7 +8,7 @@ const NAV_ITEMS = [
   { to: '/history', label: 'History' },
 ]
 
-function VerdictLogo() {
+function ProductLogo() {
   return (
     <div className="flex items-center gap-2 px-5 py-5 select-none">
       {/* Signature mini-arc */}
@@ -18,7 +18,11 @@ function VerdictLogo() {
         <path d="M4.05 14.5 A7 7 0 1 1 15.95 14.5"
           stroke="#6366F1" strokeWidth="2.5" strokeLinecap="round" fill="none" />
       </svg>
-      <span className="font-mono text-[15px] font-medium tracking-tight text-ink">verdict</span>
+      <span className="text-[15px] font-medium tracking-tight text-ink">Grafton Evals</span>
+      {/* Sold as Grafton Evals; installed as verdict-eval and run as `verdict`.
+          Anyone reading the docs or a traceback meets the second name, so the
+          sidebar keeps both rather than hiding one. */}
+      <span className="font-mono text-[11px] text-slate-400">verdict</span>
     </div>
   )
 }
@@ -42,7 +46,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     <div className="flex min-h-screen">
       {/* Left nav */}
       <nav className="hidden md:flex w-[220px] flex-shrink-0 flex-col bg-white border-r border-line">
-        <VerdictLogo />
+        <ProductLogo />
 
         <div className="flex-1 px-3 py-2 space-y-0.5">
           {NAV_ITEMS.map(({ to, label, exact }) => (
